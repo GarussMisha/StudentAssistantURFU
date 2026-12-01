@@ -22,6 +22,7 @@ dependencies = [
     "argon2-cffi",
     "structlog",
     "httpx",
+    "pyyaml>=6.0.3",
 ]
 
 [dependency-groups]

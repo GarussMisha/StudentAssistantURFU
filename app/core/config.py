@@ -1,21 +1,84 @@
-from pydantic_settings import BaseSettings
+"""Конфигурация приложения — единственный источник настроек из окружения.
+
+Контракт переменных: docs/research/03-cross-cutting-contracts.md §5.4.
+Значения не хардкодятся в коде: адреса, ключи и модели меняются только в `.env`.
+"""
+
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
 
 class Settings(BaseSettings):
+    """Настройки из окружения и `.env` (лишние переменные игнорируются)."""
+
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    # ==== PostgreSQL ====
     DATABASE_URL: str
+
+    # ==== Qdrant (производный индекс) ====
     QDRANT_URL: str
+    QDRANT_COLLECTION: str = "kb_chunks"
+
+    # ==== LLM (OpenAI-совместимый протокол) ====
+    # LLM_PROVIDER — только диагностика (/health, стартовый лог), на логику не влияет.
     LLM_PROVIDER: str = "local"
     LLM_BASE_URL: str
     LLM_API_KEY: str
     LLM_MODEL: str
+    LLM_MAX_CONCURRENCY: int = 4
+    LLM_QUEUE_MAX: int = 8
+    LLM_QUEUE_TIMEOUT_SECONDS: int = 60
+    LLM_REQUEST_TIMEOUT_SECONDS: int = 90
+    LLM_FIRST_TOKEN_TIMEOUT_SECONDS: int = 45
+    LLM_TEMPERATURE: float = 0.2
+    LLM_TOP_P: float = 0.9
+    LLM_MAX_TOKENS: int = 1200
+
+    # ==== Эмбеддинги ====
+    # EMBEDDING_BASE_URL — база …/v1, БЕЗ /embeddings.
     EMBEDDING_PROVIDER: str = "local"
     EMBEDDING_BASE_URL: str
+    EMBEDDING_API_KEY: str = ""
     EMBEDDING_MODEL: str
+    EMBEDDING_TIMEOUT_SECONDS: int = 60
+    EMBEDDING_QUERY_PREFIX: str = ""
+
+    # ==== Retrieval и генерация ====
+    RETRIEVAL_TOP_K: int = 10
+    RETRIEVAL_SCORE_THRESHOLD: float = 0.65
+    CONTEXT_TOKEN_BUDGET: int = 26000
+    HISTORY_MESSAGES: int = 6
+    HISTORY_MESSAGE_MAX_CHARS: int = 800
+    MAX_SOURCES: int = 8
+    REWRITE_ENABLED: bool = True
+    RAG_DEADLINE_SECONDS: int = 120
+
+    # ==== Чанкинг ====
+    CHUNK_TARGET: int = 600
+    CHUNK_MAX: int = 900
+    CHUNK_MIN: int = 150
+    CHUNK_OVERLAP: int = 150
+    CHUNK_ABSOLUTE_MAX: int = 3000
+
+    # ==== База знаний ====
     KB_DATA_DIR: str = "/data/kb"
+
+    # ==== Сессии и лимиты ====
     SESSION_TTL_DAYS: int = 7
-    RATE_LIMIT_PER_HOUR: int = 100
-    ADMIN_EMAIL: str
-    ADMIN_PASSWORD: str
-    
-    class Config:
-        env_file = ".env"
-        extra = "ignore"
+    CHAT_MAX_MESSAGES: int = 40
+    APP_TIMEZONE: str = "Asia/Yekaterinburg"
+
+    # ==== Служебное ====
+    CONSENT_VERSION: str = "2026-11-25"
+    SUPPORT_EMAIL: str = "garussm@gmail.com"
+    COOKIE_SECURE: bool = True
+    DEBUG: bool = False
+    APP_VERSION: str = "0.1.0"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Вернуть настройки (кэшируются; в тестах кэш сбрасывается)."""
+    return Settings()

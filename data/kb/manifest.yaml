@@ -1,0 +1,11 @@
+# Манифест корпуса БЗ (docs/research/04-knowledge-base.md, FR-1).
+# file — имя файла в data/kb/raw/ (плоская структура, doc_key = имя без расширения);
+# material_type — closed enum: gost | standard | book | article | methodical | other.
+version: 1
+documents:
+  - file: 01_scrum_agile_guide.md
+    material_type: book
+  - file: 02_tz_i_dokumentatsiya.docx
+    material_type: methodical
+  - file: 03_kanban_devops_inzhenernye_praktiki.pdf
+    material_type: methodical

@@ -30,8 +30,15 @@ services:
     build: .
     env_file: .env
     ports: ["8000:8000"]
-    volumes: [kb_data:/data/kb]
+    # Корпус БЗ: bind-mount, иначе файлы хоста не видны в контейнере (F-06)
+    volumes: ["./data/kb:/data/kb"]
     extra_hosts: ["host.docker.internal:host-gateway"]   # LM Studio с хоста
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
     depends_on:
       postgres: {condition: service_healthy}
       qdrant: {condition: service_healthy}
@@ -46,7 +53,7 @@ services:
       - caddy_data:/data
     depends_on: [app]
 
-volumes: {pg_data: {}, qdrant_data: {}, kb_data: {}, caddy_data: {}}
+volumes: {pg_data: {}, qdrant_data: {}, caddy_data: {}}
       
     
       

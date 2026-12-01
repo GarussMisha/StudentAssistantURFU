@@ -6,7 +6,9 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .env
-data/kb/
+# База знаний: корпус и производный Markdown вне git, манифест — в git (04 FR-1)
+data/kb/*
+!data/kb/manifest.yaml
 eval/reports/
 node_modules/
 dist/
