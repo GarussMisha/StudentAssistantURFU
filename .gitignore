@@ -10,6 +10,7 @@ __pycache__/
 data/kb/*
 !data/kb/manifest.yaml
 eval/reports/
+eval/runs/
 node_modules/
 dist/
 .opencode

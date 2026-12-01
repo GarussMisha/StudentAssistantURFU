@@ -307,7 +307,30 @@ uv run uvicorn app.main:app --reload     # запуск приложения
 
 ## Оценка качества
 
-Качество ответов — first-class артефакт проекта (capability `quality-evaluation`):
+Качество ответов — first-class артефакт проекта (capability `quality-evaluation`).
+
+### Smoke-прогон M1
+
+Корпус M1 — 10 документов с покрытием всех `material_type`; датасет
+`eval/dataset.yaml` — 10 grounded и 3 ungrounded вопроса. Прогон идёт in-process,
+без HTTP и SSE:
+
+```bash
+uv run python eval/run.py
+uv run python eval/run.py --only g01,u01
+uv run python eval/run.py --dataset eval/dataset.yaml
+```
+
+Проверяются формальные признаки: совпадение статуса с ожидаемым режимом,
+разрешимость цитат, попадание в `expected_documents`, отсутствие ссылок у
+ungrounded-ответа и сбоев. Пороги smoke: grounded ≥ 8/10, ungrounded ≥ 2/3,
+валидность цитирования 100%, сбоев 0; коды возврата 0/1/2.
+
+Артефакты: `eval/runs/<ts>/answers.json` и `worksheet.md` (вне git) плюс
+`eval/report.md` (в git). При изменении корпуса пересчитайте
+`corpus_content_hash` и обновите датасет.
+
+### Полная приёмка (M4)
 
 - **Датасет:** 20 вопросов, ответ на которые есть в корпусе (grounded), 20 вопросов вне корпуса (ungrounded) и 5 multi-turn диалогов по 3 реплики.
 - **Шкала:** ручная оценка 0 / 1 / 2 с комментарием (2 — верно и источник подтверждает; 1 — частично или не тот источник; 0 — неверно/выдумано).
