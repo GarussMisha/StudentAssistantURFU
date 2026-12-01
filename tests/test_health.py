@@ -42,6 +42,16 @@ def client(monkeypatch):
     return TestClient(create_app())
 
 
+@pytest.fixture(autouse=True)
+def stub_probes(monkeypatch):
+    """По умолчанию пробники не ходят в сеть: компоненты остаются `unknown`."""
+
+    async def _probe():
+        return ("unknown", "unknown")
+
+    monkeypatch.setattr(health_module, "probe_components", _probe)
+
+
 async def _async_true() -> bool:
     return True
 
@@ -74,6 +84,34 @@ def test_health_response_schema(client):
     assert body["status"] == "ok"
     assert body["components"]["llm"] == "unknown"
     assert body["components"]["embedding"] == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("llm", "embedding", "expected"),
+    [
+        ("ok", "ok", "ok"),
+        ("degraded", "ok", "degraded"),
+        ("ok", "down", "degraded"),
+        ("unknown", "unknown", "ok"),
+    ],
+)
+def test_probe_statuses_affect_overall(monkeypatch, llm, embedding, expected):
+    async def _probe():
+        return (llm, embedding)
+
+    monkeypatch.setattr(health_module, "probe_components", _probe)
+    monkeypatch.setattr(health_module, "check_db", _async_true)
+    monkeypatch.setattr(health_module, "check_qdrant", _async_true)
+    monkeypatch.setattr(
+        health_module, "load_kb_stats", _stats_loader(KbStats(total=1, indexed=1))
+    )
+    client = TestClient(create_app())
+
+    body = client.get("/health").json()
+
+    assert body["components"]["llm"] == llm
+    assert body["components"]["embedding"] == embedding
+    assert body["status"] == expected
 
 
 def test_health_reports_timestamps_in_utc_z(client):

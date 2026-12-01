@@ -15,6 +15,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse, PlainTextResponse
 from sqlalchemy import case, func, select, text
 
+from app.api.probes import probe_provider
 from app.core.config import get_settings
 from app.db.models import INTERMEDIATE_STATUSES, KbDocument
 from app.db.session import get_engine, get_sessionmaker
@@ -92,6 +93,28 @@ async def check_qdrant() -> bool:
         return False
 
 
+async def probe_components() -> tuple[str, str]:
+    """Статусы `llm` и `embedding` через `/models`; сбой не роняет health."""
+    settings = get_settings()
+    try:
+        llm, embedding = await asyncio.gather(
+            probe_provider(
+                base_url=settings.LLM_BASE_URL,
+                api_key=settings.LLM_API_KEY,
+                model=settings.LLM_MODEL,
+            ),
+            probe_provider(
+                base_url=settings.EMBEDDING_BASE_URL,
+                api_key=settings.EMBEDDING_API_KEY,
+                model=settings.EMBEDDING_MODEL,
+            ),
+        )
+    except Exception:  # noqa: BLE001 — health не должен падать из-за пробника
+        logger.exception("probe_failed")
+        return "unknown", "unknown"
+    return llm, embedding
+
+
 async def load_kb_stats() -> KbStats | None:
     """Один агрегатный запрос по `kb_documents`."""
     try:
@@ -158,8 +181,9 @@ async def health_live() -> PlainTextResponse:
 async def health() -> JSONResponse:
     """Сводная проверка состояния: `200` или `503` при `db: down`."""
     settings = get_settings()
-    db_ok = await check_db()
-    qdrant_ok = await check_qdrant()
+    db_ok, qdrant_ok, (llm_status, embedding_status) = await asyncio.gather(
+        check_db(), check_qdrant(), probe_components()
+    )
     stats = await load_kb_stats() if db_ok else None
 
     if db_ok and stats is not None:
@@ -176,8 +200,8 @@ async def health() -> JSONResponse:
     status = overall_status(
         db_ok=db_ok,
         qdrant_ok=qdrant_ok,
-        llm="unknown",
-        embedding="unknown",
+        llm=llm_status,
+        embedding=embedding_status,
         kb=corpus,
     )
     body = {
@@ -187,8 +211,8 @@ async def health() -> JSONResponse:
         "components": {
             "db": "ok" if db_ok else "down",
             "qdrant": "ok" if qdrant_ok else "down",
-            "embedding": "unknown",
-            "llm": "unknown",
+            "embedding": embedding_status,
+            "llm": llm_status,
             "kb": {
                 "status": corpus,
                 "documents": documents,

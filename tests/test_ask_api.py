@@ -1,0 +1,140 @@
+"""`POST /api/ask`: контракт ответа, валидация, ошибки и доступ без сессии."""
+
+from contextlib import asynccontextmanager
+
+import pytest
+from app.api import ask as ask_module
+from app.main import create_app
+from app.rag.answer import AnswerMeta, RagResult
+from app.rag.citations import Source
+from app.rag.embeddings import EmbeddingError
+from app.rag.llm import LLMError
+from app.rag.retrieval import RetrievalError
+from fastapi.testclient import TestClient
+
+
+class FakeService:
+    def __init__(self, result=None, error=None):
+        self.result = result
+        self.error = error
+        self.questions = []
+
+    async def ask(self, question):
+        self.questions.append(question)
+        if self.error:
+            raise self.error
+        return self.result
+
+
+def _result() -> RagResult:
+    return RagResult(
+        status="grounded",
+        content_md="Ответ [1].",
+        sources=[
+            Source(
+                source_no=1,
+                chunk_id="chunk-1",
+                doc_key="doc",
+                document_title="Документ",
+                material_type="book",
+                heading_path="Документ > Раздел",
+                snippet="фрагмент",
+            )
+        ],
+        meta=AnswerMeta(
+            attempts=1,
+            rewrite_used=False,
+            chunks_in_context=1,
+            top_score=0.9,
+            duration_ms=12,
+            model="test-llm",
+        ),
+    )
+
+
+def _patch(monkeypatch, service):
+    @asynccontextmanager
+    async def factory(settings=None):
+        yield service
+
+    monkeypatch.setattr(ask_module, "build_rag_service", factory)
+
+
+@pytest.fixture
+def client():
+    return TestClient(create_app())
+
+
+def test_answer_contract(monkeypatch, client):
+    service = FakeService(_result())
+    _patch(monkeypatch, service)
+
+    response = client.post("/api/ask", json={"text": "  Как составить ТЗ?  "})
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/json")
+    body = response.json()
+    assert set(body) == {"status", "content_md", "sources", "meta"}
+    assert body["status"] == "grounded"
+    assert body["sources"][0]["chunk_id"] == "chunk-1"
+    assert body["sources"][0]["source_no"] == 1
+    assert body["meta"]["attempts"] == 1
+    assert response.headers["X-Request-ID"]
+    assert service.questions == ["Как составить ТЗ?"]
+
+
+@pytest.mark.parametrize("text", ["", "   ", "x" * 2001])
+def test_invalid_text_returns_validation_error(monkeypatch, client, text):
+    _patch(monkeypatch, FakeService(_result()))
+
+    response = client.post(
+        "/api/ask", json={"text": text}, headers={"X-Request-ID": "req-42"}
+    )
+
+    assert response.status_code == 422
+    body = response.json()
+    assert body["error"]["code"] == "validation_error"
+    assert body["error"]["details"]["request_id"] == "req-42"
+    assert response.headers["X-Request-ID"] == "req-42"
+
+
+def test_llm_unavailable_returns_503(monkeypatch, client):
+    _patch(monkeypatch, FakeService(error=LLMError("нет LLM")))
+
+    response = client.post("/api/ask", json={"text": "вопрос"})
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "llm_unavailable"
+    assert response.headers["X-Request-ID"]
+
+
+@pytest.mark.parametrize(
+    "error", [EmbeddingError("нет эмбеддингов"), RetrievalError("нет индекса")]
+)
+def test_search_unavailable_returns_503(monkeypatch, client, error):
+    _patch(monkeypatch, FakeService(error=error))
+
+    response = client.post("/api/ask", json={"text": "вопрос"})
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "service_unavailable"
+
+
+def test_endpoint_works_without_session_cookie(monkeypatch, client):
+    _patch(monkeypatch, FakeService(_result()))
+
+    response = client.post("/api/ask", json={"text": "вопрос"})
+
+    assert response.status_code == 200
+    assert "set-cookie" not in response.headers
+
+
+def test_response_does_not_expose_secrets(monkeypatch, client):
+    _patch(monkeypatch, FakeService(_result()))
+
+    response = client.post("/api/ask", json={"text": "вопрос"})
+
+    text = response.text
+    assert "test-key" not in text
+    assert "127.0.0.1" not in text
+    assert "api_key" not in text.lower()

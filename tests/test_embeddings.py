@@ -104,3 +104,40 @@ async def test_non_retryable_error_fails_immediately():
         await EmbeddingClient().embed_documents(["a"])
 
     assert route.call_count == 1
+
+
+@respx.mock
+async def test_embed_query_applies_prefix(monkeypatch):
+    monkeypatch.setenv("EMBEDDING_QUERY_PREFIX", "query: ")
+    from app.core.config import get_settings
+
+    get_settings.cache_clear()
+    route = respx.post(URL).mock(return_value=_ok(1))
+
+    vector = await EmbeddingClient().embed_query("что такое Scrum?")
+
+    payload = json.loads(route.calls[0].request.content)
+    assert payload["input"] == ["query: что такое Scrum?"]
+    assert vector == [0.1, 0.2, 0.3]
+
+
+@respx.mock
+async def test_embed_query_without_prefix_keeps_text():
+    route = respx.post(URL).mock(return_value=_ok(1))
+
+    await EmbeddingClient().embed_query("вопрос")
+
+    payload = json.loads(route.calls[0].request.content)
+    assert payload["input"] == ["вопрос"]
+
+
+@respx.mock
+async def test_embed_query_error_raises():
+    route = respx.post(URL).mock(
+        return_value=httpx.Response(400, json={"error": "bad request"})
+    )
+
+    with pytest.raises(EmbeddingError):
+        await EmbeddingClient().embed_query("вопрос")
+
+    assert route.call_count == 1

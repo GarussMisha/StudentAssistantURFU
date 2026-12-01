@@ -41,6 +41,7 @@ class EmbeddingClient:
         self.url = f"{settings.EMBEDDING_BASE_URL.rstrip('/')}/embeddings"
         self._api_key = settings.EMBEDDING_API_KEY
         self.timeout = settings.EMBEDDING_TIMEOUT_SECONDS
+        self.query_prefix = settings.EMBEDDING_QUERY_PREFIX
         self._client = client
 
     @property
@@ -109,3 +110,9 @@ class EmbeddingClient:
             batch = texts[start : start + BATCH_SIZE]
             vectors.extend(await self._embed_batch(batch, number))
         return vectors
+
+    async def embed_query(self, text: str) -> list[float]:
+        """Эмбеддинг вопроса: префикс модели (e5) и тот же `/embeddings`."""
+        payload = f"{self.query_prefix}{text}" if self.query_prefix else text
+        vectors = await self._embed_batch([payload], 1)
+        return vectors[0]

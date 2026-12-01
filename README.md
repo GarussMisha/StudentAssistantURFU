@@ -168,6 +168,11 @@ docker compose exec app python scripts/ingest.py
 Доступ снаружи — `http://<ip>:8000`; HTTPS появится только после подключения
 домена (см. ниже).
 
+`GET /health` проверяет PostgreSQL и Qdrant, а также опрашивает провайдеров LLM и
+эмбеддингов через `GET {BASE_URL}/models` (результат кэшируется на 60 с): `ok` —
+модель доступна, `degraded` — провайдер ответил, но модели нет в списке, `down` —
+провайдер недоступен, `unknown` — провайдер не поддерживает `/models`.
+
 ### База знаний: индексация корпуса
 
 Корпус разложен так:
@@ -223,6 +228,46 @@ KB_DATA_DIR=./data/kb uv run python scripts/ingest.py --dry-run
 Интеграционные тесты БД и Qdrant включаются переменными `TEST_DATABASE_URL`
 (например, `postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/postgres`) и
 `TEST_QDRANT_URL` (например, `http://127.0.0.1:6333`); без них они пропускаются.
+
+### Ответ на вопрос
+
+Retrieval и генерация с цитатами работают поверх проиндексированного корпуса.
+Статус ответа:
+
+- `grounded` — ответ подтверждён фрагментами, `sources` содержит использованные
+  чанки с маркерами `[1]…[n]`;
+- `ungrounded` — подтверждения в базе нет: ответ из общих знаний начинается
+  предупреждением «Ответ не основан на базе знаний проекта», `sources` пуст;
+- `no_answer` — содержательного ответа модель не дала.
+
+CLI (из контейнера):
+
+```bash
+docker compose exec app python scripts/ask.py "Как составить техническое задание?"
+docker compose exec app python scripts/ask.py --json "Что такое Scrum?"
+```
+
+С хоста — как и ingest: адреса `DATABASE_URL`, `QDRANT_URL`,
+`EMBEDDING_BASE_URL` и `LLM_BASE_URL` должны быть доступны с хоста.
+
+HTTP-точка:
+
+```bash
+curl -s -X POST http://localhost:8000/api/ask \
+  -H "Content-Type: application/json" \
+  -d '{"text": "Как составить техническое задание?"}'
+```
+
+Ответ — JSON `{"status", "content_md", "sources", "meta"}`. `text` после
+`strip()` — от 1 до 2000 символов, иначе `422 validation_error`. При недоступной
+LLM — `503 llm_unavailable`, при недоступных эмбеддингах или индексе —
+`503 service_unavailable` (конверт ошибок общий).
+
+Коды возврата CLI: `0` — ответ получен (любой из трёх статусов), `1` — сбой LLM,
+эмбеддингов или индекса, `2` — ошибка конфигурации.
+
+> **Временный контракт.** `POST /api/ask` нестриминговый и доступен без сессии
+> до M2/M3: его заменит `POST /api/messages` с SSE и авторизацией.
 
 ### Обновление стенда
 

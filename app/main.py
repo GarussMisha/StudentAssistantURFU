@@ -5,14 +5,15 @@
 (docs/research/03-cross-cutting-contracts.md §FR-1, §FR-10).
 """
 
-from typing import Any
-
 import structlog
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.api.ask import router as ask_router
+from app.api.errors import error_response
+from app.api.errors import request_id as _request_id
 from app.api.health import router as health_router
 from app.core.config import get_settings
 from app.core.logging import configure_logging
@@ -35,37 +36,6 @@ _STATUS_CODES = {
 
 def _is_api(request: Request) -> bool:
     return request.url.path.startswith("/api")
-
-
-def _request_id(request: Request) -> str:
-    return getattr(request.state, "request_id", "") or ""
-
-
-def error_response(
-    request: Request,
-    *,
-    status_code: int,
-    code: str,
-    message: str,
-    details: dict[str, Any] | None = None,
-) -> JSONResponse:
-    """Собрать ответ в конверте ошибок и запомнить код для access-лога."""
-    request_id = _request_id(request)
-    request.state.error_code = code
-    payload_details: dict[str, Any] = {"request_id": request_id}
-    if details:
-        payload_details.update(details)
-    return JSONResponse(
-        status_code=status_code,
-        content={
-            "error": {
-                "code": code,
-                "message": message,
-                "details": payload_details,
-            }
-        },
-        headers={"X-Request-ID": request_id},
-    )
 
 
 async def _http_exception_handler(
@@ -144,6 +114,7 @@ def create_app() -> FastAPI:
     )
     app.add_middleware(RequestIDMiddleware)
     app.include_router(health_router)
+    app.include_router(ask_router)
 
     app.add_exception_handler(StarletteHTTPException, _http_exception_handler)
     app.add_exception_handler(RequestValidationError, _validation_exception_handler)

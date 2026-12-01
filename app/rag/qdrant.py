@@ -4,7 +4,7 @@
 `on_disk_payload=true` (04 FR-8, FR-9).
 """
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import Any
 
 from qdrant_client import AsyncQdrantClient
@@ -120,6 +120,26 @@ class QdrantIndex:
                     keys.add(str(payload["doc_key"]))
             if offset is None:
                 return keys
+
+    async def search(
+        self,
+        vector: Sequence[float],
+        *,
+        limit: int,
+        score_threshold: float | None = None,
+    ) -> list[qmodels.ScoredPoint]:
+        """Поиск по коллекции; отсутствие коллекции даёт пустую выдачу."""
+        if not await self.client.collection_exists(self.collection):
+            return []
+        result = await self.client.query_points(
+            collection_name=self.collection,
+            query=list(vector),
+            limit=limit,
+            score_threshold=score_threshold,
+            with_payload=True,
+            with_vectors=False,
+        )
+        return list(result.points)
 
     async def count_doc(self, doc_key: str) -> int:
         if not await self.client.collection_exists(self.collection):
