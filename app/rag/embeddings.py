@@ -1,0 +1,111 @@
+"""Клиент эмбеддингов: OpenAI-совместимый `/embeddings` через httpx.
+
+Батчи по 32, до трёх повторов (четыре попытки) с задержками 1/2/4 с на 429 и
+5xx, таймаут из `EMBEDDING_TIMEOUT_SECONDS` (04 FR-8).
+
+Решение об отказе от `langchain_openai.OpenAIEmbeddings` (design D8):
+установленный `openai` 3.x ходит через собственный `httpx2`, который не
+перехватывается `respx`; задача 6.1 требует проверок именно через respx.
+Протокол тот же, поэтому поведение сервиса не меняется.
+"""
+
+import asyncio
+from collections.abc import Sequence
+
+import httpx
+import structlog
+
+from app.core.config import Settings, get_settings
+
+logger = structlog.get_logger(__name__)
+
+BATCH_SIZE = 32
+RETRY_DELAYS = (1.0, 2.0, 4.0)
+RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
+
+_sleep = asyncio.sleep
+
+
+class EmbeddingError(Exception):
+    """Эмбеддинги не получены после всех повторов."""
+
+
+class EmbeddingClient:
+    """Клиент `/embeddings` с явной политикой повторов."""
+
+    def __init__(
+        self, settings: Settings | None = None, client: httpx.AsyncClient | None = None
+    ) -> None:
+        settings = settings or get_settings()
+        self.model = settings.EMBEDDING_MODEL
+        self.url = f"{settings.EMBEDDING_BASE_URL.rstrip('/')}/embeddings"
+        self._api_key = settings.EMBEDDING_API_KEY
+        self.timeout = settings.EMBEDDING_TIMEOUT_SECONDS
+        self._client = client
+
+    @property
+    def client(self) -> httpx.AsyncClient:
+        if self._client is None:
+            self._client = httpx.AsyncClient(timeout=self.timeout)
+        return self._client
+
+    async def aclose(self) -> None:
+        if self._client is not None:
+            await self._client.aclose()
+            self._client = None
+
+    def _headers(self) -> dict[str, str]:
+        if not self._api_key:
+            return {}
+        return {"Authorization": f"Bearer {self._api_key}"}
+
+    async def _embed_batch(self, batch: Sequence[str], batch_number: int) -> list[list[float]]:
+        last_error: Exception | None = None
+        for attempt in range(len(RETRY_DELAYS) + 1):
+            try:
+                response = await self.client.post(
+                    self.url,
+                    json={"model": self.model, "input": list(batch)},
+                    headers=self._headers(),
+                )
+            except httpx.HTTPError as exc:
+                raise EmbeddingError(
+                    f"не удалось получить эмбеддинги (батч {batch_number}): "
+                    f"{type(exc).__name__}"
+                ) from exc
+
+            status = response.status_code
+            if status < 400:
+                data = response.json().get("data") or []
+                if len(data) != len(batch):
+                    raise EmbeddingError(
+                        f"провайдер вернул {len(data)} векторов вместо {len(batch)}"
+                    )
+                ordered = sorted(data, key=lambda item: item.get("index", 0))
+                return [list(item["embedding"]) for item in ordered]
+
+            last_error = EmbeddingError(f"HTTP {status}")
+            if status not in RETRYABLE_STATUSES or attempt >= len(RETRY_DELAYS):
+                break
+            delay = RETRY_DELAYS[attempt]
+            logger.warning(
+                "embedding_retry",
+                batch=batch_number,
+                attempt=attempt + 1,
+                status=status,
+                delay_seconds=delay,
+            )
+            await _sleep(delay)
+
+        raise EmbeddingError(
+            "не удалось получить эмбеддинги "
+            f"(батч {batch_number}): {last_error or 'ошибка'}"
+        )
+
+    async def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+        """Посчитать эмбеддинги для всех текстов батчами по 32."""
+        vectors: list[list[float]] = []
+        for number, start in enumerate(range(0, len(texts), BATCH_SIZE), start=1):
+            batch = texts[start : start + BATCH_SIZE]
+            vectors.extend(await self._embed_batch(batch, number))
+        return vectors

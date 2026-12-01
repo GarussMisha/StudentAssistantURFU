@@ -1,0 +1,375 @@
+"""Интеграционные сценарии оркестратора: PG + Qdrant (skip без TEST_*)."""
+
+import os
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+import pytest
+import yaml
+from app.db.base import Base
+from app.db.models import KbChunk, KbDocument
+from app.db.session import normalize_database_url
+from app.rag.qdrant import QdrantIndex
+from app.services.kb_ingest import KbIngestService
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
+TEST_QDRANT_URL = os.environ.get("TEST_QDRANT_URL")
+requires_services = pytest.mark.skipif(
+    not (TEST_DATABASE_URL and TEST_QDRANT_URL),
+    reason="нужны TEST_DATABASE_URL и TEST_QDRANT_URL",
+)
+
+COLLECTION = "test_ingest_chunks"
+
+LONG_TEXT = (
+    "# Документ\n\n"
+    "Это достаточно длинный абзац корпуса для проверки индексации. "
+    "Он содержит больше двухсот символов, поэтому не считается сканом. "
+    "УНИКАЛЬНЫЙ_ФРАГМЕНТ_ТЕКСТА_12345 присутствует только в этом документе.\n\n"
+    "## Раздел\n\n"
+    "Второй абзац с дополнительным содержимым для чанкинга и проверки "
+    "стабильности идентификаторов между прогонами.\n"
+)
+
+
+LONG_TEXT_B = LONG_TEXT.replace(
+    "УНИКАЛЬНЫЙ_ФРАГМЕНТ_ТЕКСТА_12345", "ВТОРОЙ_ФРАГМЕНТ_ТЕКСТА_67890"
+)
+
+
+class FakeEmbedder:
+    """Детерминированные векторы и журнал вызовов."""
+
+    def __init__(self, dimension: int = 3) -> None:
+        self.dimension = dimension
+        self.calls = 0
+        self.texts: list[str] = []
+        self.error: Exception | None = None
+
+    async def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        self.texts.extend(texts)
+        return [[0.1, 0.2, 0.3][: self.dimension] for _ in texts]
+
+
+@pytest.fixture
+async def session_factory() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    engine = create_async_engine(normalize_database_url(TEST_DATABASE_URL or ""))
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.drop_all)
+        await connection.run_sync(Base.metadata.create_all)
+    yield async_sessionmaker(engine, expire_on_commit=False)
+    await engine.dispose()
+
+
+@pytest.fixture
+async def index() -> AsyncIterator[QdrantIndex]:
+    instance = QdrantIndex(url=TEST_QDRANT_URL, collection=COLLECTION)
+    await instance.recreate_collection()
+    yield instance
+    await instance.recreate_collection()
+    await instance.close()
+
+
+def make_kb(
+    tmp_path: Path, documents: dict[str, str], order: list[str] | None = None
+) -> Path:
+    kb = tmp_path / "kb"
+    raw = kb / "raw"
+    raw.mkdir(parents=True, exist_ok=True)
+    names = order or list(documents)
+    manifest = {
+        "version": 1,
+        "documents": [
+            {"file": name, "material_type": "book"} for name in names
+        ],
+    }
+    for name, text in documents.items():
+        (raw / name).write_text(text, encoding="utf-8", newline="\n")
+    (kb / "manifest.yaml").write_text(
+        yaml.safe_dump(manifest, allow_unicode=True), encoding="utf-8"
+    )
+    return kb
+
+
+def service(kb: Path, factory, index: QdrantIndex, embedder: FakeEmbedder) -> KbIngestService:
+    from app.core.config import get_settings
+
+    settings = get_settings().model_copy(
+        update={"KB_DATA_DIR": str(kb), "QDRANT_COLLECTION": COLLECTION}
+    )
+    return KbIngestService(
+        settings=settings,
+        session_factory=factory,
+        index=index,
+        embedder=embedder,
+        kb_dir=kb,
+    )
+
+
+async def get_document(factory, doc_key: str) -> KbDocument:
+    async with factory() as session:
+        row = await session.scalar(
+            select(KbDocument).where(KbDocument.doc_key == doc_key)
+        )
+        assert row is not None
+        return row
+
+
+async def count_chunks(factory, doc_key: str) -> int:
+    async with factory() as session:
+        row = await session.scalar(
+            select(KbDocument).where(KbDocument.doc_key == doc_key)
+        )
+        return int(
+            await session.scalar(
+                select(func.count())
+                .select_from(KbChunk)
+                .where(KbChunk.document_id == row.id)
+            )
+            or 0
+        )
+
+
+@requires_services
+async def test_full_run_indexes_documents(tmp_path, session_factory, index):
+    kb = make_kb(tmp_path, {"a.md": LONG_TEXT, "b.md": LONG_TEXT_B})
+    embedder = FakeEmbedder()
+
+    report = await service(kb, session_factory, index, embedder).run()
+
+    assert {result.status for result in report.results} == {"indexed"}
+    row = await get_document(session_factory, "a")
+    assert row.status == "indexed"
+    assert row.chunks_count > 0
+    assert await count_chunks(session_factory, "a") == row.chunks_count
+    assert await index.count_doc("a") == row.chunks_count
+    assert (kb / "md" / "a.md").is_file()
+    assert report.corpus_content_hash
+
+
+@requires_services
+async def test_second_run_skips_without_embeddings(tmp_path, session_factory, index):
+    kb = make_kb(tmp_path, {"a.md": LONG_TEXT})
+    first = await service(kb, session_factory, index, FakeEmbedder()).run()
+
+    second = FakeEmbedder()
+    report = await service(kb, session_factory, index, second).run()
+
+    assert report.results[0].status == "skipped"
+    assert second.calls == 0
+    assert report.corpus_content_hash == first.corpus_content_hash
+
+
+@requires_services
+async def test_source_change_with_same_content_updates_hashes_only(
+    tmp_path, session_factory, index
+):
+    kb = make_kb(tmp_path, {"a.md": LONG_TEXT})
+    await service(kb, session_factory, index, FakeEmbedder()).run()
+    before = await get_document(session_factory, "a")
+
+    (kb / "raw" / "a.md").write_text(LONG_TEXT + "\n\n\n\n", encoding="utf-8", newline="\n")
+    embedder = FakeEmbedder()
+    report = await service(kb, session_factory, index, embedder).run()
+
+    after = await get_document(session_factory, "a")
+    assert report.results[0].status == "skipped"
+    assert embedder.calls == 0
+    assert after.source_sha256 != before.source_sha256
+    assert after.content_sha256 == before.content_sha256
+
+
+@requires_services
+async def test_failed_document_is_retried(tmp_path, session_factory, index):
+    kb = make_kb(tmp_path, {"a.md": LONG_TEXT})
+    await service(kb, session_factory, index, FakeEmbedder()).run()
+
+    async with session_factory() as session:
+        row = await session.scalar(select(KbDocument).where(KbDocument.doc_key == "a"))
+        row.status = "failed"
+        row.error_message = "сбой"
+        await session.commit()
+
+    embedder = FakeEmbedder()
+    report = await service(kb, session_factory, index, embedder).run()
+
+    assert report.results[0].status == "indexed"
+    assert (await get_document(session_factory, "a")).status == "indexed"
+
+
+@requires_services
+async def test_missing_markdown_triggers_reindex(tmp_path, session_factory, index):
+    kb = make_kb(tmp_path, {"a.md": LONG_TEXT})
+    await service(kb, session_factory, index, FakeEmbedder()).run()
+    (kb / "md" / "a.md").unlink()
+
+    embedder = FakeEmbedder()
+    report = await service(kb, session_factory, index, embedder).run()
+
+    assert report.results[0].status == "indexed"
+    assert embedder.calls == 1
+    assert (kb / "md" / "a.md").is_file()
+
+
+@requires_services
+async def test_removed_document_is_cleaned_up(tmp_path, session_factory, index):
+    kb = make_kb(tmp_path, {"a.md": LONG_TEXT, "b.md": LONG_TEXT_B})
+    await service(kb, session_factory, index, FakeEmbedder()).run()
+
+    make_kb(tmp_path, {"a.md": LONG_TEXT})
+    report = await service(kb, session_factory, index, FakeEmbedder()).run()
+
+    removed = [result for result in report.results if result.doc_key == "b"]
+    assert removed and removed[0].status == "removed"
+    row = await get_document(session_factory, "b")
+    assert row.status == "removed"
+    assert row.chunks_count == 0
+    assert row.removed_at is not None
+    assert await count_chunks(session_factory, "b") == 0
+    assert "b" not in await index.scroll_doc_keys()
+    assert not (kb / "md" / "b.md").exists()
+
+
+@requires_services
+async def test_targeted_run_does_not_clean_orphans(tmp_path, session_factory, index):
+    kb = make_kb(tmp_path, {"a.md": LONG_TEXT, "b.md": LONG_TEXT_B})
+    await service(kb, session_factory, index, FakeEmbedder()).run()
+
+    make_kb(tmp_path, {"a.md": LONG_TEXT})
+    report = await service(kb, session_factory, index, FakeEmbedder()).run(doc_key="a")
+
+    assert [result.doc_key for result in report.results] == ["a"]
+    assert (await get_document(session_factory, "b")).status == "indexed"
+    assert "b" in await index.scroll_doc_keys()
+    assert (kb / "md" / "b.md").exists()
+
+
+@requires_services
+async def test_duplicate_winner_is_alphabetically_smallest(tmp_path, session_factory, index):
+    kb = make_kb(
+        tmp_path,
+        {"zzz.md": LONG_TEXT, "aaa.md": LONG_TEXT},
+        order=["zzz.md", "aaa.md"],
+    )
+
+    report = await service(kb, session_factory, index, FakeEmbedder()).run()
+
+    statuses = {result.doc_key: result for result in report.results}
+    assert statuses["aaa"].status == "indexed"
+    assert statuses["zzz"].status == "failed"
+    assert "aaa" in (statuses["zzz"].reason or "")
+    loser = await get_document(session_factory, "zzz")
+    assert loser.status == "failed"
+    assert loser.chunks_count == 0
+    assert await count_chunks(session_factory, "zzz") == 0
+    assert "zzz" not in await index.scroll_doc_keys()
+
+
+@requires_services
+async def test_verify_detects_missing_point_without_changes(
+    tmp_path, session_factory, index
+):
+    kb = make_kb(tmp_path, {"a.md": LONG_TEXT})
+    await service(kb, session_factory, index, FakeEmbedder()).run()
+    await index.delete_doc("a")
+
+    before = await count_chunks(session_factory, "a")
+    report = await service(kb, session_factory, index, FakeEmbedder()).verify()
+
+    assert report.discrepancies
+    assert "a" in report.discrepancies[0]
+    assert await count_chunks(session_factory, "a") == before
+
+
+@requires_services
+async def test_failed_transaction_leaves_failed_status(tmp_path, session_factory, index):
+    kb = make_kb(tmp_path, {"a.md": LONG_TEXT})
+    base = service(kb, session_factory, index, FakeEmbedder())
+
+    async def broken(**_kwargs):
+        raise RuntimeError("сбой транзакции")
+
+    base._commit_indexed = broken  # type: ignore[method-assign]
+    report = await base.run(doc_key="a")
+
+    assert report.results[0].status == "failed"
+    row = await get_document(session_factory, "a")
+    assert row.status == "failed"
+    assert row.error_message and row.error_message.startswith("ошибка записи")
+    verify = await base.verify()
+    assert verify.discrepancies
+
+
+@requires_services
+async def test_dry_run_does_not_write(tmp_path, session_factory, index):
+    kb = make_kb(tmp_path, {"a.md": LONG_TEXT})
+    embedder = FakeEmbedder()
+
+    report = await service(kb, session_factory, index, embedder).run(dry_run=True)
+
+    assert report.dry_run
+    assert report.results[0].status == "dry-run"
+    assert report.results[0].chunks > 0
+    assert embedder.calls == 0
+    async with session_factory() as session:
+        assert await session.scalar(select(func.count()).select_from(KbDocument)) == 0
+    assert await index.scroll_doc_keys() == set()
+    assert not (kb / "md").exists()
+
+
+@requires_services
+async def test_recreate_collection_forces_full_reindex(tmp_path, session_factory, index):
+    kb = make_kb(tmp_path, {"a.md": LONG_TEXT})
+    await service(kb, session_factory, index, FakeEmbedder()).run()
+
+    embedder = FakeEmbedder()
+    report = await service(kb, session_factory, index, embedder).run(
+        recreate_collection=True
+    )
+
+    assert report.results[0].status == "indexed"
+    assert embedder.calls == 1
+    assert await index.count_doc("a") > 0
+
+
+@requires_services
+async def test_corpus_hash_changes_when_document_changes(tmp_path, session_factory, index):
+    kb = make_kb(tmp_path, {"a.md": LONG_TEXT})
+    first = await service(kb, session_factory, index, FakeEmbedder()).run()
+
+    (kb / "raw" / "a.md").write_text(LONG_TEXT + "\nДополнительный абзац.\n", encoding="utf-8")
+    second = await service(kb, session_factory, index, FakeEmbedder()).run()
+
+    assert first.corpus_content_hash != second.corpus_content_hash
+
+
+@requires_services
+async def test_logs_do_not_contain_chunk_text(tmp_path, session_factory, index, caplog):
+    import logging
+
+    kb = make_kb(tmp_path, {"a.md": LONG_TEXT})
+
+    with caplog.at_level(logging.INFO):
+        await service(kb, session_factory, index, FakeEmbedder()).run()
+
+    assert "УНИКАЛЬНЫЙ_ФРАГМЕНТ_ТЕКСТА_12345" not in caplog.text
+    assert any("document_processed" in record.getMessage() for record in caplog.records)
+
+
+@requires_services
+async def test_failed_embeddings_mark_document_failed(tmp_path, session_factory, index):
+    from app.rag.embeddings import EmbeddingError
+
+    kb = make_kb(tmp_path, {"a.md": LONG_TEXT})
+    embedder = FakeEmbedder()
+    embedder.error = EmbeddingError("не удалось получить эмбеддинги")
+
+    report = await service(kb, session_factory, index, embedder).run()
+
+    assert report.results[0].status == "failed"
+    assert (await get_document(session_factory, "a")).status == "failed"
