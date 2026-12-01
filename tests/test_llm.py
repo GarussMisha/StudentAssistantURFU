@@ -7,9 +7,10 @@ from app.rag.llm import LangChainLLM, LLMError, message_text
 
 
 class FakeModel:
-    def __init__(self, content=" ответ ", error=None):
+    def __init__(self, content=" ответ ", error=None, parts=None):
         self.content = content
         self.error = error
+        self.parts = parts
         self.calls = []
         self.bound = None
 
@@ -22,6 +23,13 @@ class FakeModel:
         if self.error:
             raise self.error
         return SimpleNamespace(content=self.content)
+
+    async def astream(self, messages):
+        self.calls.append(messages)
+        if self.error:
+            raise self.error
+        for part in self.parts if self.parts is not None else [self.content]:
+            yield SimpleNamespace(content=part)
 
 
 def test_adapter_uses_settings_parameters():
@@ -78,6 +86,34 @@ async def test_provider_error_becomes_llm_error():
 
     with pytest.raises(LLMError):
         await llm.complete(system="s", user="u")
+
+
+async def test_stream_yields_text_parts():
+    model = FakeModel(parts=["Ответ", " [1].", ""])
+    llm = LangChainLLM(model=model)
+
+    parts = [part async for part in llm.stream(system="s", user="u")]
+
+    assert parts == ["Ответ", " [1]."]
+    assert [message.type for message in model.calls[0]] == ["system", "human"]
+
+
+async def test_stream_overrides_temperature():
+    model = FakeModel(parts=["Ответ"])
+    llm = LangChainLLM(model=model)
+
+    parts = [part async for part in llm.stream(system="s", user="u", temperature=0)]
+
+    assert parts == ["Ответ"]
+    assert model.bound == {"temperature": 0}
+
+
+async def test_stream_error_becomes_llm_error():
+    llm = LangChainLLM(model=FakeModel(error=RuntimeError("boom")))
+
+    with pytest.raises(LLMError):
+        async for _ in llm.stream(system="s", user="u"):
+            pass
 
 
 @pytest.mark.parametrize(

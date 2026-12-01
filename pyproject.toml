@@ -24,6 +24,8 @@ dependencies = [
     "httpx",
     "pyyaml>=6.0.3",
     "tiktoken>=0.14.0",
+    "markdown-it-py>=4.3.0",
+    "nh3>=0.3.8",
 ]
 
 [dependency-groups]

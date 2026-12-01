@@ -5,6 +5,7 @@
 через собственный `httpx2`, который `respx` не перехватывает.
 """
 
+from collections.abc import AsyncIterator
 from typing import Any, Protocol
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -25,6 +26,10 @@ class LLMClient(Protocol):
     async def complete(
         self, *, system: str, user: str, temperature: float | None = None
     ) -> str: ...
+
+    def stream(
+        self, *, system: str, user: str, temperature: float | None = None
+    ) -> AsyncIterator[str]: ...
 
 
 def message_text(content: Any) -> str:
@@ -74,3 +79,20 @@ class LangChainLLM:
         except Exception as exc:  # noqa: BLE001 — недоступность любой природы
             raise LLMError("LLM недоступна") from exc
         return message_text(result.content).strip()
+
+    async def stream(
+        self, *, system: str, user: str, temperature: float | None = None
+    ) -> AsyncIterator[str]:
+        """Потоковая генерация: фрагменты текста по мере прихода от модели."""
+        model = self._model
+        if temperature is not None:
+            model = model.bind(temperature=temperature)
+        try:
+            async for chunk in model.astream(
+                [SystemMessage(content=system), HumanMessage(content=user)]
+            ):
+                text = message_text(chunk.content)
+                if text:
+                    yield text
+        except Exception as exc:  # noqa: BLE001 — недоступность любой природы
+            raise LLMError("LLM недоступна") from exc

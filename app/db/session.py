@@ -53,6 +53,11 @@ async def get_session() -> AsyncIterator[AsyncSession]:
         yield session
 
 
+def get_session_factory() -> async_sessionmaker[AsyncSession]:
+    """FastAPI-зависимость: фабрика для работы после старта StreamingResponse."""
+    return get_sessionmaker()
+
+
 async def dispose_engine() -> None:
     """Закрыть движок (тесты, завершение CLI)."""
     global _engine, _sessionmaker

@@ -5,6 +5,7 @@ DDL — docs/research/04-knowledge-base.md FR-2/FR-3 (KB-03, KB-12, KB-23).
 """
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
@@ -21,7 +22,9 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     func,
+    text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -139,3 +142,126 @@ class KbChunk(Base):
     )
 
     document: Mapped[KbDocument] = relationship(back_populates="chunks")
+
+
+MESSAGE_ROLES = ("user", "assistant")
+MESSAGE_STATUSES = (
+    "grounded",
+    "ungrounded",
+    "no_answer",
+    "no_reply",
+    "stopped",
+)
+
+_ROLES_SQL = ", ".join(f"'{value}'" for value in MESSAGE_ROLES)
+_MESSAGE_STATUSES_SQL = ", ".join(f"'{value}'" for value in MESSAGE_STATUSES)
+
+
+class User(Base):
+    """Пользователь сервиса; в M2 — только служебная запись."""
+
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(
+        BigInteger, Identity(always=True), primary_key=True
+    )
+    email: Mapped[str] = mapped_column(String(254), unique=True, nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    consent_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    consent_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    chats: Mapped[list[Chat]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class Chat(Base):
+    """Чат пользователя; создаётся первым вопросом."""
+
+    __tablename__ = "chats"
+    __table_args__ = (
+        Index("ix_chats_user_activity", "user_id", "updated_at", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger, Identity(always=True), primary_key=True
+    )
+    user_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    title: Mapped[str] = mapped_column(String(120), nullable=False)
+    messages_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+    user: Mapped[User] = relationship(back_populates="chats")
+    messages: Mapped[list[Message]] = relationship(
+        back_populates="chat",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class Message(Base):
+    """Сообщение чата; у ответа ассистента статус задаётся с рождения."""
+
+    __tablename__ = "messages"
+    __table_args__ = (
+        UniqueConstraint("chat_id", "seq", name="uq_messages_seq"),
+        CheckConstraint(
+            f"role IN ({_ROLES_SQL})",
+            name="ck_messages_role",
+        ),
+        CheckConstraint(
+            f"status IS NULL OR status IN ({_MESSAGE_STATUSES_SQL})",
+            name="ck_messages_status",
+        ),
+        CheckConstraint(
+            "(role = 'user' AND content_md IS NOT NULL AND status IS NULL) OR "
+            "(role = 'assistant' AND status IS NOT NULL)",
+            name="ck_messages_user_content",
+        ),
+        Index("ix_messages_chat_seq", "chat_id", "seq"),
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger, Identity(always=True), primary_key=True
+    )
+    chat_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("chats.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    role: Mapped[str] = mapped_column(Text, nullable=False)
+    content_md: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sources: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    meta: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    chat: Mapped[Chat] = relationship(back_populates="messages")

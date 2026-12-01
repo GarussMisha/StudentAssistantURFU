@@ -1,0 +1,330 @@
+"""`POST /api/messages`: создание пары сообщений и потоковый ответ SSE.
+
+Контракт — `openspec/specs/api-contracts`: `meta → delta* → sources → done|error`,
+heartbeat 15 с, одна активная генерация на чат и лимит очереди LLM. Ошибки до
+старта потока отдаются обычным JSON-конвертом.
+"""
+
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from contextlib import suppress
+from dataclasses import asdict
+from typing import Annotated
+
+import structlog
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import Response, StreamingResponse
+from pydantic import BaseModel, Field, StringConstraints
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.api.errors import error_response
+from app.db.session import get_session_factory
+from app.rag.answer import RagCompleted, RagDelta
+from app.rag.embeddings import EmbeddingError
+from app.rag.llm import LLMError
+from app.rag.retrieval import RetrievalError
+from app.services.conversations import (
+    ChatLimitReached,
+    ChatNotFound,
+    ConversationService,
+)
+from app.services.rag_answer import build_rag_service
+from app.services.streams import (
+    LLMScheduler,
+    SchedulerBusy,
+    SchedulerTimeout,
+    StreamHandle,
+    StreamInProgress,
+    StreamRegistry,
+    get_registry,
+    get_scheduler,
+)
+from app.web.markdown import render_markdown
+
+logger = structlog.get_logger(__name__)
+router = APIRouter(prefix="/api", tags=["messages"])
+
+MessageText = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)
+]
+
+
+class MessageCreate(BaseModel):
+    """Запрос нового вопроса; `chat_id = null` создаёт новый чат."""
+
+    chat_id: int | None = Field(default=None, ge=1)
+    text: MessageText
+
+
+def sse_event(event: str, payload: dict) -> str:
+    """Сериализовать одно SSE-событие с JSON-данными."""
+    data = json.dumps(payload, ensure_ascii=False)
+    return f"event: {event}\ndata: {data}\n\n"
+
+
+def _error_event(code: str, message: str, *, retryable: bool) -> str:
+    return sse_event(
+        "error", {"code": code, "message": message, "retryable": retryable}
+    )
+
+
+@router.post("/messages")
+async def create_message(
+    request: Request,
+    payload: MessageCreate,
+    factory: Annotated[
+        async_sessionmaker[AsyncSession], Depends(get_session_factory)
+    ],
+    registry: Annotated[StreamRegistry, Depends(get_registry)],
+    scheduler: Annotated[LLMScheduler, Depends(get_scheduler)],
+) -> Response:
+    """Создать вопрос и плейсхолдер ответа, затем вернуть SSE-поток."""
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    try:
+        ticket = scheduler.admit()
+    except SchedulerBusy:
+        return error_response(
+            request,
+            status_code=503,
+            code="llm_busy",
+            message="Все слоты генерации заняты, попробуйте позже",
+        )
+
+    handle: StreamHandle | None = None
+    try:
+        if payload.chat_id is not None:
+            handle = registry.start(payload.chat_id)
+        async with factory() as session:
+            service = ConversationService(session, settings)
+            turn = await service.create_turn(payload.text, payload.chat_id)
+        if handle is None:
+            handle = registry.start(turn.chat.id)
+        handle.message_id = turn.assistant_message.id
+    except StreamInProgress:
+        await ticket.release()
+        return error_response(
+            request,
+            status_code=409,
+            code="generation_in_progress",
+            message="В этом чате уже идёт генерация",
+        )
+    except ChatNotFound:
+        await ticket.release()
+        if handle is not None:
+            registry.finish(handle.chat_id, handle)
+        return error_response(
+            request,
+            status_code=404,
+            code="not_found",
+            message="Чат не найден",
+        )
+    except ChatLimitReached:
+        await ticket.release()
+        if handle is not None:
+            registry.finish(handle.chat_id, handle)
+        return error_response(
+            request,
+            status_code=409,
+            code="chat_limit_reached",
+            message="В чате достигнут лимит сообщений, создайте новый чат",
+        )
+    except Exception:
+        await ticket.release()
+        if handle is not None:
+            registry.finish(handle.chat_id, handle)
+        raise
+
+    chat_id = turn.chat.id
+    chat_title = turn.chat.title
+    user_seq = turn.user_message.seq
+    user_message_id = turn.user_message.id
+    assistant_message_id = turn.assistant_message.id
+    question = payload.text
+
+    async def generate(queue: asyncio.Queue[str | None]) -> None:
+        final: RagCompleted | None = None
+        try:
+            try:
+                await ticket.acquire()
+            except SchedulerTimeout:
+                await queue.put(
+                    _error_event(
+                        "llm_busy",
+                        "Ожидание генерации истекло, попробуйте ещё раз",
+                        retryable=True,
+                    )
+                )
+                return
+
+            try:
+                async with build_rag_service(settings) as rag:
+                    async with factory() as session:
+                        service = ConversationService(session, settings)
+                        history = await service.load_history(
+                            chat_id, before_seq=user_seq
+                        )
+                    async for event in rag.ask_stream(
+                        question,
+                        history,
+                        cancel=lambda: handle.stopped,
+                    ):
+                        if isinstance(event, RagDelta):
+                            handle.partial_text += event.text
+                            await queue.put(
+                                sse_event("delta", {"text": event.text})
+                            )
+                        elif isinstance(event, RagCompleted):
+                            final = event
+            except LLMError:
+                logger.warning(
+                    "chat_generation_failed",
+                    chat_id=chat_id,
+                    message_id=assistant_message_id,
+                    code="llm_unavailable",
+                )
+                await queue.put(
+                    _error_event(
+                        "llm_unavailable",
+                        "Сервис генерации временно недоступен",
+                        retryable=True,
+                    )
+                )
+                return
+            except (EmbeddingError, RetrievalError):
+                logger.warning(
+                    "chat_generation_failed",
+                    chat_id=chat_id,
+                    message_id=assistant_message_id,
+                    code="service_unavailable",
+                )
+                await queue.put(
+                    _error_event(
+                        "service_unavailable",
+                        "Поиск по базе знаний временно недоступен",
+                        retryable=True,
+                    )
+                )
+                return
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 — поток не должен падать без события
+                logger.exception(
+                    "chat_generation_failed",
+                    chat_id=chat_id,
+                    message_id=assistant_message_id,
+                    code="internal_error",
+                )
+                await queue.put(
+                    _error_event(
+                        "internal_error",
+                        "Внутренняя ошибка сервера",
+                        retryable=False,
+                    )
+                )
+                return
+
+            if final is None:
+                await queue.put(
+                    _error_event(
+                        "internal_error",
+                        "Ответ не был сформирован",
+                        retryable=True,
+                    )
+                )
+                return
+
+            handle.partial_text = final.content_md
+            try:
+                async with factory() as session:
+                    service = ConversationService(session, settings)
+                    await service.finish_message(
+                        assistant_message_id,
+                        content_md=final.content_md or None,
+                        status=final.status,
+                        sources=[asdict(source) for source in final.sources],
+                        meta=asdict(final.meta),
+                    )
+            except Exception:  # noqa: BLE001 — не теряем терминальное событие
+                logger.exception(
+                    "chat_persist_failed",
+                    chat_id=chat_id,
+                    message_id=assistant_message_id,
+                )
+                await queue.put(
+                    _error_event(
+                        "internal_error",
+                        "Не удалось сохранить ответ",
+                        retryable=True,
+                    )
+                )
+                return
+
+            if final.sources:
+                await queue.put(
+                    sse_event(
+                        "sources",
+                        {"items": [asdict(source) for source in final.sources]},
+                    )
+                )
+            await queue.put(
+                sse_event(
+                    "done",
+                    {
+                        "status": final.status,
+                        "message_id": assistant_message_id,
+                        "sources_count": len(final.sources),
+                        "content_html": render_markdown(final.content_md),
+                    },
+                )
+            )
+        finally:
+            queue.put_nowait(None)
+
+    async def event_stream() -> AsyncIterator[str]:
+        yield sse_event(
+            "meta",
+            {
+                "chat_id": chat_id,
+                "chat_title": chat_title,
+                "user_message_id": user_message_id,
+                "message_id": assistant_message_id,
+                "seq": user_seq,
+            },
+        )
+        queue: asyncio.Queue[str | None] = asyncio.Queue()
+        task = asyncio.create_task(generate(queue))
+        try:
+            while True:
+                try:
+                    item = await asyncio.wait_for(queue.get(), timeout=15)
+                except TimeoutError:
+                    yield ": ping\n\n"
+                    continue
+                if item is None:
+                    break
+                yield item
+        finally:
+            if not task.done():
+                task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+            await ticket.release()
+            registry.finish(chat_id, handle)
+
+    logger.info(
+        "chat_generation_started",
+        chat_id=chat_id,
+        message_id=assistant_message_id,
+        seq=user_seq,
+    )
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream; charset=utf-8",
+        headers={
+            "Cache-Control": "no-store",
+            "X-Accel-Buffering": "no",
+        },
+    )

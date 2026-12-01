@@ -1,0 +1,326 @@
+"""Домен чатов: заголовок, курсор, пары сообщений, лента и снимок источников."""
+
+import os
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from app.db.base import Base
+from app.db.models import Chat, Message, User
+from app.db.session import normalize_database_url
+from app.services.conversations import (
+    ChatLimitReached,
+    ChatNotFound,
+    ConversationService,
+    decode_cursor,
+    encode_cursor,
+    make_chat_title,
+)
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
+requires_db = pytest.mark.skipif(
+    not TEST_DATABASE_URL, reason="TEST_DATABASE_URL не задан"
+)
+
+
+@pytest.fixture
+async def session() -> AsyncIterator[AsyncSession]:
+    engine = create_async_engine(normalize_database_url(TEST_DATABASE_URL or ""))
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.drop_all)
+        await connection.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with factory() as db:
+        db.add(
+            User(
+                email="system@urfu.local",
+                password_hash="!disabled",
+                consent_at=datetime.now(UTC),
+                consent_version="2026-11-25",
+            )
+        )
+        await db.commit()
+        yield db
+    await engine.dispose()
+
+
+def test_title_keeps_short_text():
+    assert make_chat_title("Что такое Scrum?") == "Что такое Scrum?"
+
+
+def test_title_strips_markdown():
+    assert make_chat_title("## **Что** такое `Scrum`?") == "Что такое Scrum?"
+
+
+def test_title_for_uninformative_question():
+    assert make_chat_title("🎉🎉") == "Новый чат"
+    assert make_chat_title("..") == "Новый чат"
+
+
+def test_title_cuts_by_word_before_limit():
+    text = "Как правильно составить техническое задание на проект по ГОСТу"
+    title = make_chat_title(text)
+
+    assert len(title) <= 61
+    assert title.endswith("…")
+    assert text.startswith(title[:-1])
+    assert " " not in title[-2:]
+
+
+def test_title_cuts_exactly_when_word_is_too_far():
+    text = "ОченьДлинноеСловоБезПробелов" * 4
+    title = make_chat_title(text)
+
+    assert title == text[:60] + "…"
+
+
+def test_title_is_unchanged_when_it_fits():
+    text = "К" * 60
+    assert make_chat_title(text) == text
+
+
+def test_cursor_roundtrip():
+    chat = Chat(
+        id=42,
+        user_id=1,
+        title="Чат",
+        messages_count=2,
+        created_at=datetime.now(UTC),
+        updated_at=datetime(2026, 12, 2, 10, 30, tzinfo=UTC),
+    )
+
+    cursor = decode_cursor(encode_cursor(chat))
+
+    assert cursor.chat_id == 42
+    assert cursor.updated_at == chat.updated_at
+
+
+@pytest.mark.parametrize("value", ["", "not-base64", "eyJ4IjoxfQ"])
+def test_invalid_cursor_is_rejected(value):
+    with pytest.raises(ValueError):
+        decode_cursor(value)
+
+
+@requires_db
+async def test_first_turn_creates_chat_and_pair(session: AsyncSession):
+    service = ConversationService(session)
+
+    turn = await service.create_turn("Что такое Scrum?", None)
+
+    assert turn.chat.title == "Что такое Scrum?"
+    assert turn.chat.messages_count == 2
+    assert turn.user_message.seq == 1
+    assert turn.assistant_message.seq == 2
+    assert turn.assistant_message.status == "no_reply"
+    assert turn.assistant_message.content_md is None
+
+    user = await service.service_user()
+    assert turn.chat.user_id == user.id
+    assert user.password_hash == "!disabled"
+
+
+@requires_db
+async def test_second_turn_keeps_title_and_increments_seq(session: AsyncSession):
+    service = ConversationService(session)
+    first = await service.create_turn("Первый вопрос", None)
+
+    second = await service.create_turn("Второй вопрос", first.chat.id)
+
+    assert second.chat.id == first.chat.id
+    assert second.chat.title == "Первый вопрос"
+    assert second.chat.messages_count == 4
+    assert (second.user_message.seq, second.assistant_message.seq) == (3, 4)
+
+
+@requires_db
+async def test_chat_limit_is_enforced_without_partial_write(session: AsyncSession):
+    service = ConversationService(session)
+    turn = await service.create_turn("Вопрос", None)
+    chat = turn.chat
+    for seq in range(3, 39):
+        session.add(
+            Message(
+                chat_id=chat.id,
+                seq=seq,
+                role="user" if seq % 2 else "assistant",
+                content_md="текст" if seq % 2 else None,
+                status=None if seq % 2 else "grounded",
+            )
+        )
+    chat.messages_count = 38
+    await session.commit()
+
+    full = await service.create_turn("Последний", chat.id)
+    assert full.chat.messages_count == 40
+
+    with pytest.raises(ChatLimitReached):
+        await service.create_turn("Лишний", chat.id)
+
+    count = len(
+        (await session.scalars(select(Message).where(Message.chat_id == chat.id)))
+        .all()
+    )
+    assert count == 40
+
+
+@requires_db
+async def test_unknown_chat_is_not_found(session: AsyncSession):
+    service = ConversationService(session)
+
+    with pytest.raises(ChatNotFound):
+        await service.create_turn("Вопрос", 9999)
+
+    with pytest.raises(ChatNotFound):
+        await service.list_messages(9999)
+
+
+@requires_db
+async def test_chat_list_is_sorted_and_paginated(session: AsyncSession):
+    service = ConversationService(session)
+    user = await service.service_user()
+    now = datetime.now(UTC)
+    chats = [
+        Chat(
+            user_id=user.id,
+            title=f"Чат {index}",
+            messages_count=2,
+            created_at=now,
+            updated_at=now - timedelta(hours=index),
+        )
+        for index in range(3)
+    ]
+    session.add_all(chats)
+    await session.commit()
+
+    first, cursor = await service.list_chats(limit=2)
+    assert [chat.title for chat in first] == ["Чат 0", "Чат 1"]
+    assert cursor is not None
+
+    second, next_cursor = await service.list_chats(limit=2, cursor=cursor)
+    assert [chat.title for chat in second] == ["Чат 2"]
+    assert next_cursor is None
+
+
+@requires_db
+async def test_chat_list_skips_empty_chats(session: AsyncSession):
+    service = ConversationService(session)
+    user = await service.service_user()
+    session.add(
+        Chat(
+            user_id=user.id,
+            title="Пустой",
+            messages_count=0,
+            created_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
+        )
+    )
+    await session.commit()
+
+    chats, cursor = await service.list_chats()
+
+    assert chats == []
+    assert cursor is None
+
+
+@requires_db
+async def test_message_page_and_before_seq(session: AsyncSession):
+    service = ConversationService(session)
+    turn = await service.create_turn("Вопрос", None)
+    chat = turn.chat
+    for seq in range(3, 7):
+        session.add(
+            Message(
+                chat_id=chat.id,
+                seq=seq,
+                role="user" if seq % 2 else "assistant",
+                content_md="текст" if seq % 2 else None,
+                status=None if seq % 2 else "grounded",
+            )
+        )
+    chat.messages_count = 6
+    await session.commit()
+
+    page = await service.list_messages(chat.id, limit=2)
+    assert [message.seq for message in page.items] == [5, 6]
+    assert page.has_more is True
+    assert page.oldest_seq == 5
+
+    older = await service.list_messages(chat.id, limit=2, before_seq=5)
+    assert [message.seq for message in older.items] == [3, 4]
+    assert older.has_more is True
+    assert older.oldest_seq == 3
+
+
+@requires_db
+async def test_finish_message_is_idempotent_and_keeps_snapshot(session: AsyncSession):
+    service = ConversationService(session)
+    turn = await service.create_turn("Вопрос", None)
+    sources = [
+        {
+            "source_no": 1,
+            "chunk_id": "chunk-1",
+            "doc_key": "doc",
+            "document_title": "Документ",
+            "material_type": "book",
+            "heading_path": "Документ > Раздел",
+            "snippet": "фрагмент",
+        }
+    ]
+
+    finished = await service.finish_message(
+        turn.assistant_message.id,
+        content_md="Ответ [1].",
+        status="grounded",
+        sources=sources,
+        meta={"attempts": 1},
+    )
+    assert finished.status == "grounded"
+    assert finished.sources == sources
+    assert finished.meta == {"attempts": 1}
+
+    again = await service.finish_message(
+        turn.assistant_message.id,
+        content_md="Другой",
+        status="ungrounded",
+    )
+    assert again.status == "grounded"
+    assert again.content_md == "Ответ [1]."
+    assert again.sources == sources
+
+
+@requires_db
+async def test_stopped_empty_message_is_saved(session: AsyncSession):
+    service = ConversationService(session)
+    turn = await service.create_turn("Вопрос", None)
+
+    stopped = await service.finish_message(
+        turn.assistant_message.id,
+        content_md="",
+        status="stopped",
+        sources=[],
+        meta={},
+    )
+
+    assert stopped.status == "stopped"
+    assert stopped.content_md is None
+    assert stopped.sources == []
+
+
+@requires_db
+async def test_history_skips_current_turn_and_maps_statuses(session: AsyncSession):
+    service = ConversationService(session)
+    first = await service.create_turn("Первый", None)
+    await service.finish_message(
+        first.assistant_message.id,
+        content_md="Первый ответ",
+        status="grounded",
+    )
+    second = await service.create_turn("Второй", first.chat.id)
+
+    history = await service.load_history(first.chat.id, before_seq=second.user_message.seq)
+
+    assert [message.role for message in history] == ["user", "assistant"]
+    assert history[0].content == "Первый"
+    assert history[1].content == "Первый ответ"

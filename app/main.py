@@ -9,15 +9,20 @@ import structlog
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.ask import router as ask_router
+from app.api.chats import router as chats_router
 from app.api.errors import error_response
 from app.api.errors import request_id as _request_id
 from app.api.health import router as health_router
+from app.api.messages import router as messages_router
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.core.request_id import RequestIDMiddleware
+from app.web.router import BASE_DIR as WEB_DIR
+from app.web.router import router as web_router
 
 _error_logger = structlog.get_logger("app.errors")
 
@@ -113,8 +118,16 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json" if settings.DEBUG else None,
     )
     app.add_middleware(RequestIDMiddleware)
+    app.mount(
+        "/static",
+        StaticFiles(directory=str(WEB_DIR / "static")),
+        name="static",
+    )
     app.include_router(health_router)
     app.include_router(ask_router)
+    app.include_router(messages_router)
+    app.include_router(chats_router)
+    app.include_router(web_router)
 
     app.add_exception_handler(StarletteHTTPException, _http_exception_handler)
     app.add_exception_handler(RequestValidationError, _validation_exception_handler)

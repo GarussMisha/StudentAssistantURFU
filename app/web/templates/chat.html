@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="app" id="app">
+  <div class="overlay" id="menu-overlay" hidden></div>
+
+  <aside class="sidebar" id="sidebar" aria-label="История чатов">
+    <div class="sidebar-head">
+      <a class="brand" href="/" aria-label="URFU Agent, главная">
+        <span class="brand-mark" aria-hidden="true">U</span>
+        <span class="brand-text">URFU <strong>Agent</strong></span>
+      </a>
+      <button class="icon-button" id="menu-collapse" type="button" aria-label="Свернуть меню" title="Свернуть меню">‹</button>
+    </div>
+
+    <button class="new-chat" id="new-chat" type="button">
+      <span aria-hidden="true">＋</span> Новый чат
+    </button>
+
+    <nav class="chat-list" id="chat-list" aria-label="Список чатов">
+      <div class="chat-skeleton" aria-hidden="true"></div>
+      <div class="chat-skeleton" aria-hidden="true"></div>
+      <div class="chat-skeleton short" aria-hidden="true"></div>
+    </nav>
+
+    <div class="sidebar-foot">
+      <span class="foot-note">Локальный стенд · до входа (M3)</span>
+      <span class="foot-version">v{{ app_version }}</span>
+    </div>
+  </aside>
+
+  <main class="chat-main">
+    <header class="chat-topbar">
+      <button class="icon-button burger" id="menu-toggle" type="button" aria-label="Открыть меню" aria-controls="sidebar" aria-expanded="false">☰</button>
+      <div class="chat-heading">
+        <span class="chat-heading-title" id="chat-heading-title">URFU Agent</span>
+        <span class="chat-heading-sub">Ответы по базе знаний с цитатами</span>
+      </div>
+    </header>
+
+    <div class="kb-banner" id="kb-banner" role="status"{% if kb_status != "ok" %} data-ready="1"{% endif %}{% if kb_status == "ok" %} hidden{% endif %}>
+      База знаний пока не проиндексирована. Ассистент ответит из общих знаний и предупредит об этом.
+    </div>
+
+    <section class="messages" id="messages" aria-live="polite" aria-label="Сообщения чата">
+      <div class="start-screen" id="start-screen">
+        <div class="start-badge" aria-hidden="true">U</div>
+        <h1>Чем помочь с проектом?</h1>
+        <p class="start-lead">
+          Отвечаю по проверенной базе знаний и показываю источники. Если ответа в базе нет —
+          честно предупрежу и отвечу из общих знаний.
+        </p>
+        <div class="examples" id="examples">
+          {% for example in examples %}
+          <button class="example" type="button" data-question="{{ example }}">{{ example }}</button>
+          {% endfor %}
+        </div>
+      </div>
+    </section>
+
+    <div class="limit-notice" id="limit-notice" role="alert" hidden>
+      В чате достигнут лимит сообщений.
+      <button class="link-button" id="limit-new-chat" type="button">Создать новый чат</button>
+    </div>
+
+    <form class="composer" id="composer" autocomplete="off">
+      <label class="sr-only" for="question">Ваш вопрос</label>
+      <textarea
+        id="question"
+        name="question"
+        rows="1"
+        maxlength="2000"
+        placeholder="Спросите про Scrum, Kanban, ГОСТ или управление проектом…"
+        aria-describedby="composer-hint"
+      ></textarea>
+      <div class="composer-actions">
+        <span class="composer-hint" id="composer-hint">Enter — отправить · Shift+Enter — новая строка</span>
+        <button class="stop-button" id="stop-button" type="button" hidden>Остановить</button>
+        <button class="send-button" id="send-button" type="submit" aria-label="Отправить вопрос">Отправить</button>
+      </div>
+    </form>
+  </main>
+</div>
+{% endblock %}

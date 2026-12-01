@@ -125,6 +125,14 @@ def test_multiturn_settings_defaults():
     assert settings.REWRITE_MAX_CHARS == 300
 
 
+def test_chat_settings_defaults():
+    settings = get_settings()
+
+    assert settings.SERVICE_USER_EMAIL == "system@urfu.local"
+    assert settings.CHAT_MAX_MESSAGES == 40
+    assert settings.APP_TIMEZONE == "Asia/Yekaterinburg"
+
+
 @pytest.mark.parametrize("path", ["/health/live"])
 def test_health_paths_are_public(path):
     client = _client()

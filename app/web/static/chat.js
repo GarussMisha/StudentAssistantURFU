@@ -1,0 +1,763 @@
+(() => {
+  "use strict";
+
+  const $ = (selector, root = document) => root.querySelector(selector);
+  const state = {
+    chatId: null,
+    chats: [],
+    busy: false,
+    limitReached: false,
+    controller: null,
+    currentQuestion: "",
+    currentAssistant: null,
+    currentSources: [],
+    rawByMessage: new Map(),
+    loadToken: 0,
+  };
+
+  const els = {
+    app: $("#app"),
+    sidebar: $("#sidebar"),
+    overlay: $("#menu-overlay"),
+    menuToggle: $("#menu-toggle"),
+    menuCollapse: $("#menu-collapse"),
+    newChat: $("#new-chat"),
+    chatList: $("#chat-list"),
+    messages: $("#messages"),
+    startScreen: $("#start-screen"),
+    composer: $("#composer"),
+    question: $("#question"),
+    send: $("#send-button"),
+    stop: $("#stop-button"),
+    limit: $("#limit-notice"),
+    limitNewChat: $("#limit-new-chat"),
+    heading: $("#chat-heading-title"),
+    kbBanner: $("#kb-banner"),
+    toasts: $("#toast-container"),
+  };
+
+  const startScreenHtml = els.startScreen ? els.startScreen.outerHTML : "";
+  const timezone = document.body.dataset.timezone || "Asia/Yekaterinburg";
+
+  class HttpError extends Error {
+    constructor(message, status, code) {
+      super(message);
+      this.name = "HttpError";
+      this.status = status;
+      this.code = code;
+    }
+  }
+
+  function showToast(message, kind = "error") {
+    const toast = document.createElement("div");
+    toast.className = `toast ${kind}`;
+    toast.setAttribute("role", "status");
+    toast.textContent = message;
+    els.toasts.append(toast);
+    window.setTimeout(() => toast.remove(), 5000);
+  }
+
+  function setBusy(busy) {
+    state.busy = busy;
+    els.send.disabled = busy || state.limitReached;
+    els.stop.hidden = !busy;
+    els.composer.classList.toggle("generating", busy);
+  }
+
+  function setLimitReached() {
+    state.limitReached = true;
+    els.limit.hidden = false;
+    els.send.disabled = true;
+  }
+
+  function resetLimit() {
+    state.limitReached = false;
+    els.limit.hidden = true;
+    els.send.disabled = state.busy;
+  }
+
+  function autosize() {
+    els.question.style.height = "auto";
+    els.question.style.height = `${Math.min(els.question.scrollHeight, 200)}px`;
+  }
+
+  function closeDrawer() {
+    els.sidebar.classList.remove("open");
+    els.overlay.hidden = true;
+    els.menuToggle?.setAttribute("aria-expanded", "false");
+    document.body.classList.remove("drawer-open");
+  }
+
+  function openDrawer() {
+    els.sidebar.classList.add("open");
+    els.overlay.hidden = false;
+    els.menuToggle?.setAttribute("aria-expanded", "true");
+    document.body.classList.add("drawer-open");
+  }
+
+  function applyCollapse(collapsed) {
+    els.sidebar.classList.toggle("collapsed", collapsed);
+    els.app.classList.toggle("sidebar-collapsed", collapsed);
+    if (els.menuCollapse) {
+      els.menuCollapse.textContent = collapsed ? "›" : "‹";
+      els.menuCollapse.setAttribute("aria-label", collapsed ? "Развернуть меню" : "Свернуть меню");
+      els.menuCollapse.title = collapsed ? "Развернуть меню" : "Свернуть меню";
+    }
+  }
+
+  function toggleCollapse() {
+    const collapsed = !els.sidebar.classList.contains("collapsed");
+    applyCollapse(collapsed);
+    try {
+      localStorage.setItem("sidebarCollapsed", collapsed ? "1" : "0");
+    } catch (_) {}
+  }
+
+  function restoreCollapse() {
+    try {
+      applyCollapse(localStorage.getItem("sidebarCollapsed") === "1");
+    } catch (_) {}
+  }
+
+  async function readJsonError(response) {
+    try {
+      const data = await response.json();
+      return new HttpError(
+        data?.error?.message || "Не удалось выполнить запрос",
+        response.status,
+        data?.error?.code || "http_error",
+      );
+    } catch (_) {
+      return new HttpError("Не удалось выполнить запрос", response.status, "http_error");
+    }
+  }
+
+  function localDayKey(value) {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: timezone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(new Date(value));
+    const get = (type) => parts.find((part) => part.type === type)?.value || "01";
+    return `${get("year")}-${get("month")}-${get("day")}`;
+  }
+
+  function shiftKey(key, days) {
+    const [year, month, day] = key.split("-").map(Number);
+    const shifted = new Date(Date.UTC(year, month - 1, day + days));
+    return shifted.toISOString().slice(0, 10);
+  }
+
+  function weekStartKey(todayKey) {
+    const [year, month, day] = todayKey.split("-").map(Number);
+    const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+    return shiftKey(todayKey, -((weekday || 7) - 1));
+  }
+
+  function groupChats(chats) {
+    const today = localDayKey(new Date());
+    const yesterday = shiftKey(today, -1);
+    const weekStart = weekStartKey(today);
+    const month = today.slice(0, 7);
+    const groups = new Map([
+      ["Сегодня", []],
+      ["Вчера", []],
+      ["На этой неделе", []],
+      ["В этом месяце", []],
+      ["Ранее", []],
+    ]);
+    chats.forEach((chat) => {
+      const key = localDayKey(chat.updated_at);
+      let label = "Ранее";
+      if (key === today) label = "Сегодня";
+      else if (key === yesterday) label = "Вчера";
+      else if (key >= weekStart) label = "На этой неделе";
+      else if (key.slice(0, 7) === month) label = "В этом месяце";
+      groups.get(label).push(chat);
+    });
+    return groups;
+  }
+
+  function renderChats() {
+    els.chatList.replaceChildren();
+    if (!state.chats.length) {
+      const empty = document.createElement("p");
+      empty.className = "chat-empty";
+      empty.textContent = "Пока нет чатов. Начните новый";
+      els.chatList.append(empty);
+      return;
+    }
+    const groups = groupChats(state.chats);
+    groups.forEach((items, label) => {
+      if (!items.length) return;
+      const title = document.createElement("div");
+      title.className = "chat-group-label";
+      title.textContent = label;
+      els.chatList.append(title);
+      items.forEach((chat) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = `chat-item${chat.id === state.chatId ? " active" : ""}`;
+        if (chat.id === state.chatId) button.setAttribute("aria-current", "page");
+        button.textContent = chat.title;
+        button.dataset.chatId = String(chat.id);
+        button.title = chat.title;
+        button.addEventListener("click", () => openChat(chat.id));
+        els.chatList.append(button);
+      });
+    });
+  }
+
+  function renderChatListError() {
+    els.chatList.replaceChildren();
+    const box = document.createElement("div");
+    box.className = "chat-error";
+    box.textContent = "Не удалось загрузить список.";
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "link-button";
+    retry.textContent = "Повторить";
+    retry.addEventListener("click", loadChats);
+    box.append(" ", retry);
+    els.chatList.append(box);
+  }
+
+  async function loadChats() {
+    try {
+      const response = await fetch("/api/chats?limit=15", { credentials: "same-origin" });
+      if (!response.ok) throw await readJsonError(response);
+      const data = await response.json();
+      state.chats = data.items || [];
+      renderChats();
+    } catch (_) {
+      renderChatListError();
+    }
+  }
+
+  function scrollToBottom() {
+    els.messages.scrollTo({ top: els.messages.scrollHeight, behavior: "smooth" });
+  }
+
+  function addUserBubble(text) {
+    dismissStartScreen();
+    const wrap = document.createElement("div");
+    wrap.className = "msg user";
+    const bubble = document.createElement("div");
+    bubble.className = "bubble";
+    bubble.textContent = text;
+    wrap.append(bubble);
+    els.messages.append(wrap);
+    scrollToBottom();
+  }
+
+  function addAssistantBubble() {
+    dismissStartScreen();
+    const wrap = document.createElement("div");
+    wrap.className = "msg assistant streaming";
+    const bubble = document.createElement("div");
+    bubble.className = "bubble";
+    const content = document.createElement("div");
+    content.className = "content";
+    const typing = document.createElement("span");
+    typing.className = "typing";
+    typing.setAttribute("aria-label", "Генерирую ответ");
+    typing.innerHTML = "<i></i><i></i><i></i>";
+    bubble.append(content, typing);
+    wrap.append(bubble);
+    els.messages.append(wrap);
+    scrollToBottom();
+    return { wrap, bubble, content, typing, rawText: "" };
+  }
+
+  function dismissStartScreen() {
+    const start = $("#start-screen", els.messages);
+    if (start) start.remove();
+  }
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast("Скопировано", "ok");
+    } catch (_) {
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.append(area);
+      area.select();
+      try {
+        document.execCommand("copy");
+        showToast("Скопировано", "ok");
+      } finally {
+        area.remove();
+      }
+    }
+  }
+
+  function addCopyButton(bubble, messageKey, rawText) {
+    const actions = document.createElement("div");
+    actions.className = "answer-actions";
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.className = "answer-action";
+    copy.textContent = "Скопировать";
+    copy.addEventListener("click", async () => {
+      await copyText(state.rawByMessage.get(messageKey) || rawText);
+    });
+    actions.append(copy);
+    bubble.append(actions);
+  }
+
+  function enhanceCitations(wrap, messageId) {
+    const walker = document.createTreeWalker(wrap, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (node.parentElement?.closest("a, code, pre")) return NodeFilter.FILTER_REJECT;
+        return /\[\d{1,2}\]/.test(node.nodeValue || "")
+          ? NodeFilter.FILTER_ACCEPT
+          : NodeFilter.FILTER_REJECT;
+      },
+    });
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    nodes.forEach((node) => {
+      const fragment = document.createDocumentFragment();
+      let last = 0;
+      const text = node.nodeValue || "";
+      text.replace(/\[(\d{1,2})\]/g, (match, number, offset) => {
+        if (offset > last) fragment.append(text.slice(last, offset));
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "citation";
+        button.textContent = match;
+        button.dataset.messageId = String(messageId);
+        button.dataset.sourceNo = number;
+        fragment.append(button);
+        last = offset + match.length;
+        return match;
+      });
+      if (last < text.length) fragment.append(text.slice(last));
+      node.replaceWith(fragment);
+    });
+  }
+
+  function renderSources(wrap, messageId, sources) {
+    if (!sources || !sources.length) return;
+    const groups = new Map();
+    sources.forEach((source) => {
+      const key = source.document_title || "Документ";
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(source);
+    });
+    const box = document.createElement("div");
+    box.className = "sources";
+    box.setAttribute("aria-label", "Источники ответа");
+    groups.forEach((items, title) => {
+      const group = document.createElement("details");
+      group.className = "source-group";
+      const summary = document.createElement("summary");
+      summary.textContent = `${title} · ${items.length}`;
+      group.append(summary);
+      items.forEach((source) => {
+        const item = document.createElement("details");
+        item.className = "source-item";
+        item.id = `source-${messageId}-${source.source_no}`;
+        const itemSummary = document.createElement("summary");
+        itemSummary.textContent = `[${source.source_no}] ${source.material_type || "материал"}`;
+        const meta = document.createElement("div");
+        meta.className = "source-meta";
+        meta.textContent = source.heading_path || title;
+        const snippet = document.createElement("p");
+        snippet.className = "source-snippet";
+        snippet.textContent = source.snippet || "";
+        item.append(itemSummary, meta, snippet);
+        group.append(item);
+      });
+      box.append(group);
+    });
+    wrap.append(box);
+  }
+
+  function renderStatusNote(wrap, status, previousQuestion) {
+    if (status !== "no_reply" && status !== "stopped") return;
+    const note = document.createElement("div");
+    note.className = "status-note";
+    if (status === "stopped") {
+      note.textContent = "Ответ остановлен";
+    } else {
+      note.textContent = "Ответ не получен.";
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "link-button";
+      retry.textContent = "Повторить";
+      retry.addEventListener("click", () => {
+        els.question.value = previousQuestion || "";
+        autosize();
+        els.question.focus();
+      });
+      note.append(" ", retry);
+      note.classList.add("error");
+    }
+    wrap.append(note);
+  }
+
+  function renderMessage(message, previousQuestion) {
+    const isUser = message.role === "user";
+    const wrap = document.createElement("div");
+    wrap.className = `msg ${isUser ? "user" : "assistant"}`;
+    wrap.dataset.messageId = String(message.id);
+    const bubble = document.createElement("div");
+    bubble.className = "bubble";
+    if (isUser) {
+      bubble.textContent = message.content_md || "";
+      wrap.append(bubble);
+      els.messages.append(wrap);
+      return;
+    }
+    const content = document.createElement("div");
+    content.className = "content";
+    if (message.content_html) content.innerHTML = message.content_html;
+    else content.textContent = message.content_md || "";
+    bubble.append(content);
+    if (message.status === "no_answer" && !message.content_md) {
+      content.textContent = "Не могу ответить.";
+    }
+    wrap.append(bubble);
+    renderStatusNote(wrap, message.status, previousQuestion);
+    if (message.content_md) {
+      state.rawByMessage.set(String(message.id), message.content_md);
+      addCopyButton(bubble, String(message.id), message.content_md);
+      enhanceCitations(content, message.id);
+    }
+    renderSources(wrap, message.id, message.sources || []);
+    els.messages.append(wrap);
+  }
+
+  async function openChat(chatId) {
+    if (state.busy) {
+      showToast("Дождитесь ответа или остановите генерацию");
+      return;
+    }
+    const token = ++state.loadToken;
+    state.chatId = chatId;
+    resetLimit();
+    renderChats();
+    els.messages.replaceChildren();
+    const loading = document.createElement("p");
+    loading.className = "chat-empty";
+    loading.textContent = "Загружаю историю…";
+    els.messages.append(loading);
+    try {
+      const response = await fetch(`/api/chats/${chatId}/messages?limit=40`, {
+        credentials: "same-origin",
+      });
+      if (!response.ok) throw await readJsonError(response);
+      const data = await response.json();
+      if (token !== state.loadToken) return;
+      els.messages.replaceChildren();
+      let previousQuestion = "";
+      (data.items || []).forEach((message) => {
+        if (message.role === "user") previousQuestion = message.content_md || "";
+        renderMessage(message, previousQuestion);
+      });
+      const chat = state.chats.find((item) => item.id === chatId);
+      els.heading.textContent = chat?.title || "URFU Agent";
+      scrollToBottom();
+      closeDrawer();
+    } catch (error) {
+      if (token !== state.loadToken) return;
+      els.messages.replaceChildren();
+      const box = document.createElement("p");
+      box.className = "chat-error";
+      box.textContent = "Не удалось загрузить историю.";
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "link-button";
+      retry.textContent = "Повторить";
+      retry.addEventListener("click", () => openChat(chatId));
+      box.append(" ", retry);
+      els.messages.append(box);
+      if (error instanceof HttpError) showToast(error.message);
+    }
+  }
+
+  function newChat() {
+    if (state.busy) {
+      showToast("Дождитесь ответа или остановите генерацию");
+      return;
+    }
+    state.loadToken += 1;
+    state.chatId = null;
+    state.currentQuestion = "";
+    state.currentAssistant = null;
+    state.currentSources = [];
+    resetLimit();
+    els.messages.innerHTML = startScreenHtml;
+    els.heading.textContent = "URFU Agent";
+    renderChats();
+    closeDrawer();
+    els.question.focus();
+  }
+
+  function markAssistantStopped(assistant) {
+    if (!assistant) return;
+    assistant.typing?.remove();
+    assistant.wrap.classList.remove("streaming");
+    const note = document.createElement("div");
+    note.className = "status-note";
+    note.textContent = "Ответ остановлен";
+    assistant.wrap.append(note);
+  }
+
+  function finishAssistant(assistant, data) {
+    assistant.typing?.remove();
+    assistant.wrap.classList.remove("streaming");
+    assistant.wrap.dataset.messageId = String(data.message_id);
+    if (data.content_html) assistant.content.innerHTML = data.content_html;
+    if (data.status === "stopped") {
+      markAssistantStopped(assistant);
+    }
+    const raw = assistant.rawText || assistant.content.textContent || "";
+    state.rawByMessage.set(String(data.message_id), raw);
+    if (raw) addCopyButton(assistant.bubble, String(data.message_id), raw);
+    enhanceCitations(assistant.content, data.message_id);
+    renderSources(assistant.wrap, data.message_id, state.currentSources);
+    scrollToBottom();
+  }
+
+  function restoreQuestion(text) {
+    els.question.value = text;
+    autosize();
+    els.question.focus();
+  }
+
+  async function failStream(assistant, text, message) {
+    if (assistant && assistant.wrap.isConnected) assistant.wrap.remove();
+    state.currentAssistant = null;
+    restoreQuestion(text);
+    if (message) showToast(message);
+    if (state.chatId) {
+      await openChat(state.chatId);
+    }
+  }
+
+  async function postMessage(text) {
+    const chatIdAtStart = state.chatId;
+    addUserBubble(text);
+    const assistant = addAssistantBubble();
+    state.currentAssistant = assistant;
+    state.currentSources = [];
+    state.controller = new AbortController();
+    let gotDone = false;
+    let metaReceived = false;
+    let streamError = null;
+
+    try {
+      const response = await fetch("/api/messages", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+        },
+        body: JSON.stringify({ chat_id: chatIdAtStart, text }),
+        credentials: "same-origin",
+        signal: state.controller.signal,
+      });
+      if (!response.ok) throw await readJsonError(response);
+      if (!response.body) throw new Error("Поток недоступен");
+
+      await readSSE(response, {
+        meta(data) {
+          metaReceived = true;
+          state.chatId = data.chat_id;
+          assistant.wrap.dataset.messageId = String(data.message_id);
+          els.heading.textContent = data.chat_title || els.heading.textContent;
+        },
+        delta(data) {
+          assistant.rawText += data.text || "";
+          assistant.content.textContent += data.text || "";
+          scrollToBottom();
+        },
+        sources(data) {
+          state.currentSources = data.items || [];
+        },
+        done(data) {
+          gotDone = true;
+          finishAssistant(assistant, data);
+        },
+        error(data) {
+          streamError = data;
+        },
+      });
+
+      if (streamError) {
+        setBusy(false);
+        await failStream(assistant, text, streamError.message || "Ответ не получен");
+      } else if (!gotDone) {
+        setBusy(false);
+        await failStream(assistant, text, "Соединение с сервером прервалось");
+      }
+    } catch (error) {
+      if (error.name === "AbortError") {
+        return;
+      }
+      setBusy(false);
+      if (error instanceof HttpError && error.code === "chat_limit_reached") {
+        assistant.wrap.remove();
+        state.currentAssistant = null;
+        setLimitReached();
+        showToast(error.message);
+        if (chatIdAtStart) await openChat(chatIdAtStart);
+        else newChat();
+        restoreQuestion(text);
+        await loadChats();
+        return;
+      }
+      if (error instanceof HttpError && error.code === "not_found") {
+        newChat();
+        restoreQuestion(text);
+        showToast(error.message);
+        return;
+      }
+      await failStream(
+        assistant,
+        text,
+        error instanceof HttpError ? error.message : "Не удалось получить ответ. Попробуйте ещё раз.",
+      );
+      if (!metaReceived && !chatIdAtStart) {
+        newChat();
+        restoreQuestion(text);
+      }
+    } finally {
+      state.controller = null;
+      setBusy(false);
+      await loadChats();
+    }
+  }
+
+  async function stopGeneration() {
+    if (!state.busy) return;
+    const chatId = state.chatId;
+    const assistant = state.currentAssistant;
+    if (chatId) {
+      try {
+        await fetch(`/api/chats/${chatId}/stop`, {
+          method: "POST",
+          credentials: "same-origin",
+        });
+      } catch (_) {
+        showToast("Не удалось отправить остановку");
+      }
+    }
+    markAssistantStopped(assistant);
+    state.currentAssistant = null;
+    state.controller?.abort();
+    setBusy(false);
+    await loadChats();
+    if (chatId) {
+      window.setTimeout(() => {
+        if (state.chatId === chatId) openChat(chatId);
+      }, 250);
+    }
+  }
+
+  function submit(event) {
+    event.preventDefault();
+    if (state.busy || state.limitReached) return;
+    const text = els.question.value.trim();
+    if (!text) return;
+    els.question.value = "";
+    autosize();
+    setBusy(true);
+    postMessage(text);
+  }
+
+  async function readSSE(response, handlers) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    const dispatch = (block) => {
+      if (!block || block.startsWith(":")) return;
+      let event = "message";
+      const dataLines = [];
+      block.split("\n").forEach((line) => {
+        if (line.startsWith("event:")) event = line.slice(6).trim();
+        else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+      });
+      if (!dataLines.length) return;
+      let payload;
+      try {
+        payload = JSON.parse(dataLines.join("\n"));
+      } catch (_) {
+        return;
+      }
+      const handler = handlers[event];
+      if (handler) handler(payload);
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+      let index;
+      while ((index = buffer.indexOf("\n\n")) >= 0) {
+        dispatch(buffer.slice(0, index));
+        buffer = buffer.slice(index + 2);
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) dispatch(buffer);
+  }
+
+  function bindEvents() {
+    els.newChat.addEventListener("click", newChat);
+    els.composer.addEventListener("submit", submit);
+    els.stop.addEventListener("click", stopGeneration);
+    els.question.addEventListener("input", autosize);
+    els.question.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        els.composer.requestSubmit();
+      }
+    });
+    els.limitNewChat.addEventListener("click", newChat);
+    els.menuToggle?.addEventListener("click", openDrawer);
+    els.overlay.addEventListener("click", closeDrawer);
+    els.menuCollapse?.addEventListener("click", toggleCollapse);
+
+    els.messages.addEventListener("click", (event) => {
+      const example = event.target.closest(".example");
+      if (example) {
+        els.question.value = example.dataset.question || example.textContent;
+        autosize();
+        els.question.focus();
+        return;
+      }
+      const citation = event.target.closest(".citation");
+      if (!citation) return;
+      const item = document.getElementById(
+        `source-${citation.dataset.messageId}-${citation.dataset.sourceNo}`,
+      );
+      if (!item) return;
+      const group = item.closest("details.source-group");
+      if (group) group.open = true;
+      item.open = true;
+      item.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      item.classList.add("highlight");
+      window.setTimeout(() => item.classList.remove("highlight"), 1600);
+    });
+
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") closeDrawer();
+    });
+  }
+
+  function init() {
+    restoreCollapse();
+    bindEvents();
+    loadChats();
+  }
+
+  init();
+})();

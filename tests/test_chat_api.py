@@ -1,0 +1,359 @@
+"""API чатов: SSE, создание пары, список, stop и ошибки (нужен TEST_DATABASE_URL)."""
+
+import json
+import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import asdict
+from datetime import UTC, datetime
+
+import httpx
+import pytest
+from app.db.base import Base
+from app.db.models import Chat, Message, User
+from app.db.session import get_session, get_session_factory
+from app.main import create_app
+from app.rag.answer import AnswerMeta, RagCompleted, RagDelta
+from app.rag.citations import Source
+from app.services.conversations import ConversationService
+from app.services.streams import (
+    LLMScheduler,
+    StreamRegistry,
+    get_registry,
+    get_scheduler,
+)
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
+requires_db = pytest.mark.skipif(
+    not TEST_DATABASE_URL, reason="TEST_DATABASE_URL не задан"
+)
+
+SOURCE = Source(
+    source_no=1,
+    chunk_id="chunk-1",
+    doc_key="doc-1",
+    document_title="Документ 1",
+    material_type="book",
+    heading_path="Документ 1 > Раздел",
+    snippet="фрагмент",
+)
+
+
+class FakeRag:
+    def __init__(self, *, text="Ответ по фрагменту [1]."):
+        self.text = text
+        self.questions = []
+        self.histories = []
+
+    async def ask_stream(self, question, history=None, cancel=None):
+        self.questions.append(question)
+        self.histories.append(list(history or []))
+        yield RagDelta(self.text)
+        yield RagCompleted(
+            status="grounded",
+            content_md=self.text,
+            sources=[SOURCE],
+            meta=AnswerMeta(
+                attempts=1,
+                rewrite_used=False,
+                chunks_in_context=1,
+                top_score=0.9,
+                tokens_in=100,
+                duration_ms=10,
+                model="test-llm",
+            ),
+        )
+
+
+@pytest.fixture
+async def db():
+    engine = create_async_engine(TEST_DATABASE_URL or "")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.drop_all)
+        await connection.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with factory() as session:
+        session.add(
+            User(
+                email="system@urfu.local",
+                password_hash="!disabled",
+                consent_at=datetime.now(UTC),
+                consent_version="2026-11-25",
+            )
+        )
+        await session.commit()
+    yield factory
+    await engine.dispose()
+
+
+def _app(factory, registry, scheduler):
+    app = create_app()
+
+    async def override_session() -> AsyncIterator[AsyncSession]:
+        async with factory() as session:
+            yield session
+
+    app.dependency_overrides[get_session] = override_session
+    app.dependency_overrides[get_session_factory] = lambda: factory
+    app.dependency_overrides[get_registry] = lambda: registry
+    app.dependency_overrides[get_scheduler] = lambda: scheduler
+    return app
+
+
+def _parse_sse(body: str) -> list[tuple[str, dict]]:
+    events: list[tuple[str, dict]] = []
+    for block in body.strip().split("\n\n"):
+        if not block or block.startswith(":"):
+            continue
+        event = ""
+        data: list[str] = []
+        for line in block.splitlines():
+            if line.startswith("event: "):
+                event = line[len("event: ") :]
+            elif line.startswith("data: "):
+                data.append(line[len("data: ") :])
+        if event:
+            events.append((event, json.loads("\n".join(data))))
+    return events
+
+
+@asynccontextmanager
+async def _fake_rag_factory(settings=None):
+    yield FakeRag()
+
+
+async def _stream(client, payload):
+    async with client.stream("POST", "/api/messages", json=payload) as response:
+        assert response.status_code == 200, await response.aread()
+        body = "".join([chunk async for chunk in response.aiter_text()])
+    return _parse_sse(body)
+
+
+@requires_db
+async def test_first_message_creates_chat_and_streams(
+    db, monkeypatch
+):
+    from app.api import messages as messages_module
+
+    monkeypatch.setattr(
+        messages_module, "build_rag_service", _fake_rag_factory
+    )
+    registry = StreamRegistry()
+    app = _app(db, registry, LLMScheduler(timeout_seconds=1))
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://test"
+    ) as client:
+        events = await _stream(
+            client, {"chat_id": None, "text": "Что такое Scrum?"}
+        )
+
+    names = [name for name, _ in events]
+    assert names[0] == "meta"
+    assert names[-1] == "done"
+    assert "delta" in names
+    assert "sources" in names
+    meta = events[0][1]
+    assert meta["chat_title"] == "Что такое Scrum?"
+    assert meta["seq"] == 1
+    done = events[-1][1]
+    assert done["status"] == "grounded"
+    assert done["sources_count"] == 1
+    assert "<p>" in done["content_html"]
+
+    async with db() as session:
+        chats = list((await session.scalars(select(Chat))).all())
+        messages = list(
+            (
+                await session.scalars(
+                    select(Message).order_by(Message.seq)
+                )
+            ).all()
+        )
+    assert len(chats) == 1
+    assert chats[0].messages_count == 2
+    assert [message.seq for message in messages] == [1, 2]
+    assert messages[1].status == "grounded"
+
+
+@requires_db
+async def test_unknown_chat_returns_404_without_saving(db, monkeypatch):
+    from app.api import messages as messages_module
+
+    monkeypatch.setattr(
+        messages_module, "build_rag_service", _fake_rag_factory
+    )
+    registry = StreamRegistry()
+    app = _app(db, registry, LLMScheduler(timeout_seconds=1))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/api/messages", json={"chat_id": 999, "text": "Вопрос"}
+        )
+
+    assert registry.get(999) is None
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "not_found"
+    async with db() as session:
+        assert list((await session.scalars(select(Message))).all()) == []
+
+
+@requires_db
+async def test_chat_limit_returns_409_without_new_messages(db):
+    async with db() as session:
+        service = ConversationService(session)
+        turn = await service.create_turn("Вопрос", None)
+        turn.chat.messages_count = 40
+        await session.commit()
+    registry = StreamRegistry()
+    scheduler = LLMScheduler(timeout_seconds=1)
+    app = _app(db, registry, scheduler)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/api/messages",
+            json={"chat_id": turn.chat.id, "text": "Ещё вопрос"},
+        )
+
+    assert registry.get(turn.chat.id) is None
+    assert scheduler.active == 0
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "chat_limit_reached"
+    async with db() as session:
+        assert (
+            await session.scalar(
+                select(Message).where(Message.chat_id == turn.chat.id)
+            )
+        ).seq == 1
+
+
+@requires_db
+async def test_generation_in_progress_returns_409(db):
+    async with db() as session:
+        turn = await ConversationService(session).create_turn("Вопрос", None)
+    registry = StreamRegistry()
+    registry.start(turn.chat.id)
+    app = _app(db, registry, LLMScheduler(timeout_seconds=1))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/api/messages",
+            json={"chat_id": turn.chat.id, "text": "Ещё"},
+        )
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "generation_in_progress"
+
+
+@requires_db
+async def test_busy_scheduler_returns_503(db):
+    scheduler = LLMScheduler(
+        max_concurrency=1, max_queue=0, timeout_seconds=1
+    )
+    ticket = scheduler.admit()
+    app = _app(db, StreamRegistry(), scheduler)
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.post(
+                "/api/messages", json={"text": "Вопрос"}
+            )
+    finally:
+        await ticket.release()
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "llm_busy"
+
+
+@requires_db
+async def test_stop_is_idempotent_and_saves_partial_text(db):
+    async with db() as session:
+        turn = await ConversationService(session).create_turn("Вопрос", None)
+    registry = StreamRegistry()
+    handle = registry.start(turn.chat.id)
+    handle.message_id = turn.assistant_message.id
+    handle.partial_text = "Частичный ответ"
+    app = _app(db, registry, LLMScheduler(timeout_seconds=1))
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        first = await client.post(f"/api/chats/{turn.chat.id}/stop")
+        second = await client.post(f"/api/chats/{turn.chat.id}/stop")
+        unknown = await client.post("/api/chats/999/stop")
+
+    assert first.status_code == 204
+    assert second.status_code == 204
+    assert unknown.status_code == 404
+    async with db() as session:
+        message = await session.get(Message, turn.assistant_message.id)
+        assert message.status == "stopped"
+        assert message.content_md == "Частичный ответ"
+
+
+@requires_db
+async def test_chats_and_messages_endpoints(db):
+    async with db() as session:
+        service = ConversationService(session)
+        first = await service.create_turn("Первый чат", None)
+        await service.finish_message(
+            first.assistant_message.id,
+            content_md="Ответ [1].",
+            status="grounded",
+            sources=[asdict(SOURCE)],
+        )
+        await service.create_turn("Второй чат", None)
+    app = _app(db, StreamRegistry(), LLMScheduler(timeout_seconds=1))
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        chats = await client.get("/api/chats?limit=1")
+        messages = await client.get(
+            f"/api/chats/{first.chat.id}/messages?limit=40"
+        )
+        invalid = await client.get("/api/chats?cursor=bad")
+        missing = await client.get("/api/chats/999/messages")
+
+    assert chats.status_code == 200
+    body = chats.json()
+    assert len(body["items"]) == 1
+    assert body["next_cursor"]
+    assert body["items"][0]["title"] == "Второй чат"
+
+    assert messages.status_code == 200
+    payload = messages.json()
+    assert [item["seq"] for item in payload["items"]] == [1, 2]
+    assert payload["items"][1]["status"] == "grounded"
+    assert payload["items"][1]["sources"][0]["doc_key"] == "doc-1"
+    assert payload["items"][1]["rating"] is None
+    assert "content_html" in payload["items"][1]
+
+    assert invalid.status_code == 422
+    assert missing.status_code == 404
+
+
+@requires_db
+async def test_message_logs_do_not_contain_question_text(db, monkeypatch, caplog):
+    from app.api import messages as messages_module
+
+    monkeypatch.setattr(
+        messages_module, "build_rag_service", _fake_rag_factory
+    )
+    app = _app(db, StreamRegistry(), LLMScheduler(timeout_seconds=1))
+    transport = httpx.ASGITransport(app=app)
+    marker = "УНИКАЛЬНЫЙ_МАРКЕР_777"
+
+    with caplog.at_level("INFO"):
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test"
+        ) as client:
+            await _stream(client, {"text": marker})
+
+    assert marker not in caplog.text
