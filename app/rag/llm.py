@@ -22,7 +22,9 @@ class LLMClient(Protocol):
 
     model_name: str
 
-    async def complete(self, *, system: str, user: str) -> str: ...
+    async def complete(
+        self, *, system: str, user: str, temperature: float | None = None
+    ) -> str: ...
 
 
 def message_text(content: Any) -> str:
@@ -58,10 +60,15 @@ class LangChainLLM:
             timeout=settings.LLM_REQUEST_TIMEOUT_SECONDS,
         )
 
-    async def complete(self, *, system: str, user: str) -> str:
+    async def complete(
+        self, *, system: str, user: str, temperature: float | None = None
+    ) -> str:
         """Один вызов генерации; ошибки провайдера превращаются в `LLMError`."""
+        model = self._model
+        if temperature is not None:
+            model = model.bind(temperature=temperature)
         try:
-            result = await self._model.ainvoke(
+            result = await model.ainvoke(
                 [SystemMessage(content=system), HumanMessage(content=user)]
             )
         except Exception as exc:  # noqa: BLE001 — недоступность любой природы

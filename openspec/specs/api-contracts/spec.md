@@ -196,16 +196,28 @@ JSON по собственному контракту.
 ### Requirement: Временный ответ на вопрос
 
 `POST /api/ask` SHALL принимать `{"text": "…"}` (после `strip()` непустой, ≤ 2000
-символов) и возвращать JSON `{"status", "content_md", "sources", "meta"}`. До появления
-аутентификации и чата (M2) эндпоинт доступен без сессии и будет заменён на SSE
-`POST /api/messages`; при недоступности LLM — 503 `llm_unavailable`, эмбеддингов или
-индекса — 503 `service_unavailable`.
+символов) и необязательный `history` — до 6 реплик `{role, content}`, где `role` —
+`user` или `assistant`, а `content` — от 1 до 800 символов. Ответ — JSON
+`{"status", "content_md", "sources", "meta"}`. До появления аутентификации и чата (M2)
+эндпоинт доступен без сессии и будет заменён на SSE `POST /api/messages`; при
+недоступности LLM — 503 `llm_unavailable`, эмбеддингов или индекса — 503
+`service_unavailable`.
 
 #### Scenario: Успешный ответ
 
 - **WHEN** вопрос корректен, а LLM, эмбеддинги и индекс доступны
 - **THEN** ответ `200 application/json`, поля в `snake_case`, `sources` содержит не
   больше `MAX_SOURCES` элементов
+
+#### Scenario: Ответ с историей
+
+- **WHEN** запрос содержит корректный `history` и вопрос
+- **THEN** ответ `200`, а пайплайн получает историю в переданном порядке
+
+#### Scenario: Невалидная история
+
+- **WHEN** `history` содержит больше 6 реплик, неизвестную роль или пустой `content`
+- **THEN** ответ `422`, конверт `error.code: validation_error`
 
 #### Scenario: Некорректный вопрос
 

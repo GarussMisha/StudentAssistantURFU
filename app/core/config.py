@@ -49,10 +49,14 @@ class Settings(BaseSettings):
     RETRIEVAL_TOP_K: int = 10
     RETRIEVAL_SCORE_THRESHOLD: float = 0.65
     CONTEXT_TOKEN_BUDGET: int = 26000
+    CONTEXT_CHUNK_MAX_CHARS: int = 1500
     HISTORY_MESSAGES: int = 6
     HISTORY_MESSAGE_MAX_CHARS: int = 800
     MAX_SOURCES: int = 8
     REWRITE_ENABLED: bool = True
+    # Reasoning-модель отвечает на rewrite за 5–7 с; запас на очередь и сеть.
+    REWRITE_TIMEOUT_SECONDS: int = 15
+    REWRITE_MAX_CHARS: int = 300
     RAG_DEADLINE_SECONDS: int = 120
 
     # ==== Чанкинг ====

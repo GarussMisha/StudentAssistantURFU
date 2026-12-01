@@ -53,6 +53,7 @@ def _result(status="grounded") -> RagResult:
             rewrite_used=False,
             chunks_in_context=1,
             top_score=0.9,
+            tokens_in=100,
             duration_ms=10,
             model="test-llm",
         ),

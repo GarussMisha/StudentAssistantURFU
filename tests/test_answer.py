@@ -1,14 +1,22 @@
-"""Пайплайн ответа: grounded, ungrounded, sentinel, no_answer и метаданные."""
+"""Пайплайн ответа: grounded, ungrounded, sentinel, no_answer, multi-turn и meta."""
 
+import asyncio
+
+import pytest
 from app.core.config import get_settings
 from app.rag.answer import (
     NO_ANSWER_MESSAGE,
     RagService,
     _strip_warning,
     ensure_warning,
+    merge_chunks,
 )
+from app.rag.history import ChatMessage
+from app.rag.llm import LLMError
 from app.rag.prompts import (
     GROUNDED_SYSTEM_PROMPT,
+    REWRITE_SYSTEM_PROMPT,
+    SENTINEL,
     UNGROUNDED_SYSTEM_PROMPT,
     UNGROUNDED_WARNING,
 )
@@ -25,19 +33,36 @@ class FakeRetrieval:
         return self.chunks
 
 
-class FakeLLM:
-    model_name = "fake-model"
+class SequenceRetrieval:
+    """Выдача по попыткам: первый вызов — первый список и т.д."""
 
     def __init__(self, *responses):
-        self.responses = list(responses)
-        self.calls = []
+        self.responses = [list(response) for response in responses]
+        self.questions = []
 
-    async def complete(self, *, system, user):
-        self.calls.append({"system": system, "user": user})
+    async def search(self, question):
+        self.questions.append(question)
+        if not self.responses:
+            return []
         return self.responses.pop(0)
 
 
-def _chunk(index: int, score: float = 0.9) -> RetrievedChunk:
+class FakeLLM:
+    model_name = "fake-model"
+
+    def __init__(self, *responses, delay=0):
+        self.responses = list(responses)
+        self.delay = delay
+        self.calls = []
+
+    async def complete(self, *, system, user, temperature=None):
+        self.calls.append({"system": system, "user": user, "temperature": temperature})
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        return self.responses.pop(0)
+
+
+def _chunk(index: int, score: float = 0.9, text: str | None = None) -> RetrievedChunk:
     return RetrievedChunk(
         chunk_id=f"id-{index}",
         score=score,
@@ -46,13 +71,20 @@ def _chunk(index: int, score: float = 0.9) -> RetrievedChunk:
         material_type="book",
         heading_path=f"Документ {index} > Раздел",
         chunk_index=index,
-        text=f"текст фрагмента {index}",
+        text=text if text is not None else f"текст фрагмента {index}",
     )
 
 
-def _service(chunks, *responses, **overrides):
-    retrieval = FakeRetrieval(chunks)
-    llm = FakeLLM(*responses)
+def _history():
+    return [
+        ChatMessage("user", "Что такое проект?"),
+        ChatMessage("assistant", "Проект — это уникальный набор процессов [1]."),
+    ]
+
+
+def _service(chunks, *responses, delay=0, retrieval=None, **overrides):
+    retrieval = retrieval or FakeRetrieval(chunks)
+    llm = FakeLLM(*responses, delay=delay)
     settings = get_settings()
     return (
         RagService(
@@ -83,7 +115,9 @@ async def test_grounded_answer_uses_cited_sources():
 
 
 async def test_grounded_answer_meta():
-    service, _, _ = _service([_chunk(1, score=0.87)], "Ответ [1].\nИСТОЧНИКИ: 1")
+    service, _, _ = _service(
+        [_chunk(1, score=0.87)], "Содержательный ответ [1].\nИСТОЧНИКИ: 1"
+    )
 
     result = await service.ask("вопрос")
 
@@ -91,6 +125,7 @@ async def test_grounded_answer_meta():
     assert result.meta.rewrite_used is False
     assert result.meta.chunks_in_context == 1
     assert result.meta.top_score == 0.87
+    assert result.meta.tokens_in > 0
     assert result.meta.model == "fake-model"
     assert result.meta.duration_ms >= 0
 
@@ -108,10 +143,10 @@ async def test_empty_retrieval_answers_ungrounded():
     assert result.meta.top_score is None
 
 
-async def test_sentinel_triggers_ungrounded_pass():
-    service, _, llm = _service(
+async def test_sentinel_without_history_triggers_single_ungrounded_pass():
+    service, retrieval, llm = _service(
         [_chunk(1)],
-        "INSUFFICIENT_CONTEXT",
+        SENTINEL,
         "Ответ из общих знаний.",
     )
 
@@ -124,6 +159,8 @@ async def test_sentinel_triggers_ungrounded_pass():
         GROUNDED_SYSTEM_PROMPT,
         UNGROUNDED_SYSTEM_PROMPT,
     ]
+    assert len(retrieval.questions) == 1
+    assert result.meta.attempts == 1
 
 
 async def test_answer_without_valid_citations_becomes_ungrounded():
@@ -202,14 +239,159 @@ async def test_logs_do_not_contain_question_or_answer(caplog):
 
     question = "УНИКАЛЬНЫЙ_ВОПРОС_777"
     answer = "УНИКАЛЬНЫЙ_ОТВЕТ_888 [1]."
-    service, _, _ = _service([_chunk(1)], f"{answer}\nИСТОЧНИКИ: 1")
+    history = [ChatMessage("user", "УНИКАЛЬНАЯ_ИСТОРИЯ_999")]
+    service, _, _ = _service(
+        None,
+        "запрос 1",
+        "запрос 2",
+        answer,
+        retrieval=SequenceRetrieval([], []),
+    )
 
     with caplog.at_level(logging.INFO):
-        await service.ask(question)
+        await service.ask(question, history)
 
     assert question not in caplog.text
     assert "УНИКАЛЬНЫЙ_ОТВЕТ_888" not in caplog.text
+    assert "УНИКАЛЬНАЯ_ИСТОРИЯ_999" not in caplog.text
     assert any("rag_answer" in record.getMessage() for record in caplog.records)
+
+
+async def test_second_question_rewrites_and_uses_history():
+    retrieval = SequenceRetrieval([_chunk(1)])
+    service, _, llm = _service(
+        None,
+        "Что такое фаза проекта?",
+        "Фаза — часть проекта [1].\nИСТОЧНИКИ: 1",
+        retrieval=retrieval,
+    )
+
+    result = await service.ask("А что такое фаза?", _history())
+
+    assert result.status == "grounded"
+    assert result.meta.rewrite_used is True
+    assert result.meta.attempts == 1
+    assert retrieval.questions == ["Что такое фаза проекта?"]
+    assert llm.calls[0]["system"] == REWRITE_SYSTEM_PROMPT
+    assert llm.calls[0]["temperature"] == 0
+    assert "ИСТОРИЯ ДИАЛОГА" in llm.calls[1]["user"]
+    assert "А что такое фаза?" in llm.calls[1]["user"]
+
+
+async def test_empty_retrieval_with_history_retries():
+    retrieval = SequenceRetrieval([], [_chunk(1)])
+    service, _, llm = _service(
+        None,
+        "запрос 1",
+        "запрос 2",
+        "Это содержательный ответ [1].\nИСТОЧНИКИ: 1",
+        retrieval=retrieval,
+    )
+
+    result = await service.ask("А что такое фаза?", _history())
+
+    assert result.status == "grounded"
+    assert result.meta.attempts == 2
+    assert result.meta.rewrite_used is True
+    assert retrieval.questions == ["запрос 1", "запрос 2"]
+    assert [call["system"] for call in llm.calls] == [
+        REWRITE_SYSTEM_PROMPT,
+        REWRITE_SYSTEM_PROMPT,
+        GROUNDED_SYSTEM_PROMPT,
+    ]
+
+
+async def test_sentinel_with_history_retries_and_merges():
+    retrieval = SequenceRetrieval([_chunk(1, score=0.8)], [_chunk(2, score=0.7)])
+    service, _, llm = _service(
+        None,
+        "запрос 1",
+        SENTINEL,
+        "запрос 2",
+        "Содержательный ответ [1] [2].\nИСТОЧНИКИ: 1, 2",
+        retrieval=retrieval,
+    )
+
+    result = await service.ask("А что такое фаза?", _history())
+
+    assert result.status == "grounded"
+    assert result.meta.attempts == 2
+    assert [source.chunk_id for source in result.sources] == ["id-1", "id-2"]
+    assert [chunk for chunk in retrieval.questions] == ["запрос 1", "запрос 2"]
+    assert result.meta.chunks_in_context == 2
+
+
+async def test_second_sentinel_becomes_ungrounded():
+    retrieval = SequenceRetrieval([_chunk(1)], [_chunk(2)])
+    service, _, llm = _service(
+        None,
+        "запрос 1",
+        SENTINEL,
+        "запрос 2",
+        SENTINEL,
+        "Ответ из общих знаний.",
+        retrieval=retrieval,
+    )
+
+    result = await service.ask("А что такое фаза?", _history())
+
+    assert result.status == "ungrounded"
+    assert result.meta.attempts == 2
+    assert SENTINEL not in result.content_md
+    assert llm.calls[-1]["system"] == UNGROUNDED_SYSTEM_PROMPT
+
+
+async def test_rewrite_disabled_uses_original_question_without_retry():
+    service, retrieval, _ = _service(
+        None,
+        "Ответ из общих знаний.",
+        retrieval=SequenceRetrieval([]),
+        REWRITE_ENABLED=False,
+    )
+
+    result = await service.ask("А что такое фаза?", _history())
+
+    assert result.status == "ungrounded"
+    assert result.meta.rewrite_used is False
+    assert result.meta.attempts == 1
+    assert retrieval.questions == ["А что такое фаза?"]
+
+
+async def test_truncated_context_keeps_full_snippet():
+    chunk = _chunk(1, text="А" * 50 + "Б" * 50)
+    service, _, llm = _service(
+        [chunk],
+        "Содержательный ответ [1].\nИСТОЧНИКИ: 1",
+        CONTEXT_CHUNK_MAX_CHARS=50,
+        CONTEXT_TOKEN_BUDGET=100000,
+    )
+
+    result = await service.ask("вопрос")
+
+    assert "Б" not in llm.calls[-1]["user"]
+    assert "Б" in result.sources[0].snippet
+
+
+async def test_deadline_exceeded_raises_llm_error():
+    service, _, _ = _service(
+        [],
+        "поздний ответ",
+        delay=0.2,
+        RAG_DEADLINE_SECONDS=0,
+    )
+
+    with pytest.raises(LLMError):
+        await service.ask("вопрос")
+
+
+def test_merge_chunks_keeps_max_score_and_limit():
+    first = [_chunk(1, score=0.7), _chunk(2, score=0.9)]
+    second = [_chunk(2, score=0.8), _chunk(3, score=0.6)]
+
+    merged = merge_chunks(first, second, limit=2)
+
+    assert [chunk.chunk_id for chunk in merged] == ["id-2", "id-1"]
+    assert merged[0].score == 0.9
 
 
 def test_ensure_warning_and_strip_warning_roundtrip():

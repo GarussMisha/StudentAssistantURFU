@@ -1,20 +1,21 @@
 """Временный эндпоинт ответа на вопрос.
 
-Контракт — `openspec/changes/add-rag-answering/specs/api-contracts/spec.md`:
-нестриминговый JSON-ответ. До M2 (`POST /api/messages` + SSE) эндпоинт
+Контракт — `openspec/specs/api-contracts/spec.md`: нестриминговый JSON-ответ,
+необязательная история диалога. До M2 (`POST /api/messages` + SSE) эндпоинт
 доступен без сессии и будет заменён; ошибки отдаются в общем конверте.
 """
 
 from dataclasses import asdict
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints
 
 from app.api.errors import error_response
 from app.rag.answer import RagResult
 from app.rag.embeddings import EmbeddingError
+from app.rag.history import ChatMessage
 from app.rag.llm import LLMError
 from app.rag.retrieval import RetrievalError
 from app.services.rag_answer import build_rag_service
@@ -24,12 +25,23 @@ router = APIRouter(prefix="/api", tags=["ask"])
 AskText = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)
 ]
+HistoryText = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=800)
+]
+
+
+class HistoryItem(BaseModel):
+    """Реплика истории: роль и текст до 800 символов."""
+
+    role: Literal["user", "assistant"]
+    content: HistoryText
 
 
 class AskRequest(BaseModel):
-    """Вопрос пользователя; после `strip()` непустой и ≤ 2000 символов."""
+    """Вопрос и необязательная история; вопрос после `strip()` непустой."""
 
     text: AskText
+    history: list[HistoryItem] = Field(default_factory=list, max_length=6)
 
 
 def answer_payload(result: RagResult) -> dict[str, Any]:
@@ -45,9 +57,12 @@ def answer_payload(result: RagResult) -> dict[str, Any]:
 @router.post("/ask")
 async def ask(payload: AskRequest, request: Request) -> JSONResponse:
     """Ответ по базе знаний; без сессии до появления аутентификации (M3)."""
+    history = [
+        ChatMessage(role=item.role, content=item.content) for item in payload.history
+    ]
     try:
         async with build_rag_service() as service:
-            result = await service.ask(payload.text)
+            result = await service.ask(payload.text, history or None)
     except LLMError:
         return error_response(
             request,

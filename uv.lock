@@ -1825,6 +1825,7 @@ dependencies = [
     { name = "qdrant-client", extra = ["fastembed"] },
     { name = "sqlalchemy", extra = ["asyncio"] },
     { name = "structlog" },
+    { name = "tiktoken" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -1856,6 +1857,7 @@ requires-dist = [
     { name = "qdrant-client", extras = ["fastembed"] },
     { name = "sqlalchemy", extras = ["asyncio"] },
     { name = "structlog" },
+    { name = "tiktoken", specifier = ">=0.14.0" },
     { name = "uvicorn", extras = ["standard"] },
 ]
 

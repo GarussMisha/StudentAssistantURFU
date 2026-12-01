@@ -23,6 +23,7 @@ dependencies = [
     "structlog",
     "httpx",
     "pyyaml>=6.0.3",
+    "tiktoken>=0.14.0",
 ]
 
 [dependency-groups]

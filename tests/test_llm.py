@@ -11,6 +11,11 @@ class FakeModel:
         self.content = content
         self.error = error
         self.calls = []
+        self.bound = None
+
+    def bind(self, **kwargs):
+        self.bound = kwargs
+        return self
 
     async def ainvoke(self, messages):
         self.calls.append(messages)
@@ -40,6 +45,24 @@ async def test_complete_sends_system_and_user_messages():
     roles = [message.type for message in model.calls[0]]
     assert roles == ["system", "human"]
     assert model.calls[0][1].content == "вопрос"
+
+
+async def test_complete_overrides_temperature():
+    model = FakeModel("ответ")
+    llm = LangChainLLM(model=model)
+
+    await llm.complete(system="система", user="вопрос", temperature=0)
+
+    assert model.bound == {"temperature": 0}
+
+
+async def test_complete_keeps_default_temperature():
+    model = FakeModel("ответ")
+    llm = LangChainLLM(model=model)
+
+    await llm.complete(system="система", user="вопрос")
+
+    assert model.bound is None
 
 
 async def test_complete_reads_text_blocks():

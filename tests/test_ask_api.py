@@ -18,9 +18,11 @@ class FakeService:
         self.result = result
         self.error = error
         self.questions = []
+        self.histories = []
 
-    async def ask(self, question):
+    async def ask(self, question, history=None):
         self.questions.append(question)
+        self.histories.append(list(history or []))
         if self.error:
             raise self.error
         return self.result
@@ -46,6 +48,7 @@ def _result() -> RagResult:
             rewrite_used=False,
             chunks_in_context=1,
             top_score=0.9,
+            tokens_in=100,
             duration_ms=12,
             model="test-llm",
         ),
@@ -81,6 +84,48 @@ def test_answer_contract(monkeypatch, client):
     assert body["meta"]["attempts"] == 1
     assert response.headers["X-Request-ID"]
     assert service.questions == ["Как составить ТЗ?"]
+    assert service.histories == [[]]
+
+
+def test_answer_with_history_passes_messages(monkeypatch, client):
+    service = FakeService(_result())
+    _patch(monkeypatch, service)
+    history = [
+        {"role": "user", "content": "Что такое проект?"},
+        {"role": "assistant", "content": "Уникальный набор процессов."},
+    ]
+
+    response = client.post(
+        "/api/ask", json={"text": "А что такое фаза?", "history": history}
+    )
+
+    assert response.status_code == 200
+    assert service.questions == ["А что такое фаза?"]
+    passed = service.histories[0]
+    assert [(item.role, item.content) for item in passed] == [
+        ("user", "Что такое проект?"),
+        ("assistant", "Уникальный набор процессов."),
+    ]
+
+
+@pytest.mark.parametrize(
+    "history",
+    [
+        [{"role": "user", "content": "вопрос"}] * 7,
+        [{"role": "system", "content": "инструкция"}],
+        [{"role": "user", "content": "   "}],
+        [{"role": "user", "content": "x" * 801}],
+    ],
+)
+def test_invalid_history_returns_validation_error(monkeypatch, client, history):
+    _patch(monkeypatch, FakeService(_result()))
+
+    response = client.post(
+        "/api/ask", json={"text": "вопрос", "history": history}
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
 
 
 @pytest.mark.parametrize("text", ["", "   ", "x" * 2001])

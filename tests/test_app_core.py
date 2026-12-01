@@ -3,6 +3,7 @@
 import logging
 
 import pytest
+from app.core.config import get_settings
 from app.main import create_app
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -114,6 +115,14 @@ def test_health_is_not_wrapped_in_error_envelope():
 
     assert response.text == "ok"
     assert "error" not in response.text
+
+
+def test_multiturn_settings_defaults():
+    settings = get_settings()
+
+    assert settings.CONTEXT_CHUNK_MAX_CHARS == 1500
+    assert settings.REWRITE_TIMEOUT_SECONDS == 15
+    assert settings.REWRITE_MAX_CHARS == 300
 
 
 @pytest.mark.parametrize("path", ["/health/live"])
