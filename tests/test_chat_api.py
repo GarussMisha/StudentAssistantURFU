@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 
 import httpx
 import pytest
+from app.api.deps import get_current_user, require_csrf
 from app.db.base import Base
 from app.db.models import Chat, Message, User
 from app.db.session import get_session, get_session_factory
@@ -75,15 +76,15 @@ async def db():
         await connection.run_sync(Base.metadata.create_all)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as session:
-        session.add(
-            User(
-                email="system@urfu.local",
-                password_hash="!disabled",
-                consent_at=datetime.now(UTC),
-                consent_version="2026-11-25",
-            )
+        user = User(
+            email="student@urfu.ru",
+            password_hash="hash",
+            consent_at=datetime.now(UTC),
+            consent_version="2026-11-25",
         )
+        session.add(user)
         await session.commit()
+    factory.user = user  # type: ignore[attr-defined]
     yield factory
     await engine.dispose()
 
@@ -99,6 +100,8 @@ def _app(factory, registry, scheduler):
     app.dependency_overrides[get_session_factory] = lambda: factory
     app.dependency_overrides[get_registry] = lambda: registry
     app.dependency_overrides[get_scheduler] = lambda: scheduler
+    app.dependency_overrides[get_current_user] = lambda: factory.user
+    app.dependency_overrides[require_csrf] = lambda: None
     return app
 
 
@@ -205,7 +208,9 @@ async def test_unknown_chat_returns_404_without_saving(db, monkeypatch):
 async def test_chat_limit_returns_409_without_new_messages(db):
     async with db() as session:
         service = ConversationService(session)
-        turn = await service.create_turn("Вопрос", None)
+        turn = await service.create_turn(
+            "Вопрос", None, user_id=db.user.id
+        )
         turn.chat.messages_count = 40
         await session.commit()
     registry = StreamRegistry()
@@ -234,7 +239,9 @@ async def test_chat_limit_returns_409_without_new_messages(db):
 @requires_db
 async def test_generation_in_progress_returns_409(db):
     async with db() as session:
-        turn = await ConversationService(session).create_turn("Вопрос", None)
+        turn = await ConversationService(session).create_turn(
+            "Вопрос", None, user_id=db.user.id
+        )
     registry = StreamRegistry()
     registry.start(turn.chat.id)
     app = _app(db, registry, LLMScheduler(timeout_seconds=1))
@@ -274,7 +281,9 @@ async def test_busy_scheduler_returns_503(db):
 @requires_db
 async def test_stop_is_idempotent_and_saves_partial_text(db):
     async with db() as session:
-        turn = await ConversationService(session).create_turn("Вопрос", None)
+        turn = await ConversationService(session).create_turn(
+            "Вопрос", None, user_id=db.user.id
+        )
     registry = StreamRegistry()
     handle = registry.start(turn.chat.id)
     handle.message_id = turn.assistant_message.id
@@ -301,14 +310,19 @@ async def test_stop_is_idempotent_and_saves_partial_text(db):
 async def test_chats_and_messages_endpoints(db):
     async with db() as session:
         service = ConversationService(session)
-        first = await service.create_turn("Первый чат", None)
+        first = await service.create_turn(
+            "Первый чат", None, user_id=db.user.id
+        )
         await service.finish_message(
             first.assistant_message.id,
+            user_id=db.user.id,
             content_md="Ответ [1].",
             status="grounded",
             sources=[asdict(SOURCE)],
         )
-        await service.create_turn("Второй чат", None)
+        await service.create_turn(
+            "Второй чат", None, user_id=db.user.id
+        )
     app = _app(db, StreamRegistry(), LLMScheduler(timeout_seconds=1))
 
     async with httpx.AsyncClient(

@@ -5,7 +5,9 @@ Revises: 0001_kb_tables
 Create Date: 2026-12-02
 
 До появления аутентификации (M3) все чаты принадлежат служебной записи
-`SERVICE_USER_EMAIL`; войти под ней нельзя, пароль — заведомо невалидный хеш.
+`system@urfu.local`; войти под ней нельзя, пароль — заведомо невалидный хеш.
+Адрес и версия согласия зафиксированы литералами, чтобы ревизия не зависела от
+настроек приложения (M3 удаляет `SERVICE_USER_EMAIL`).
 """
 
 from collections.abc import Sequence
@@ -14,14 +16,14 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-from app.core.config import get_settings
-
 revision: str = "0002_chat_tables"
 down_revision: str | None = "0001_kb_tables"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
+SERVICE_USER_EMAIL = "system@urfu.local"
 DISABLED_PASSWORD_HASH = "!disabled"
+CONSENT_VERSION = "2026-11-25"
 
 
 def upgrade() -> None:
@@ -126,7 +128,6 @@ def upgrade() -> None:
     )
     op.create_index("ix_messages_chat_seq", "messages", ["chat_id", "seq"])
 
-    settings = get_settings()
     connection = op.get_bind()
     connection.execute(
         sa.text(
@@ -135,9 +136,9 @@ def upgrade() -> None:
             "WHERE NOT EXISTS (SELECT 1 FROM users WHERE email = :email)"
         ),
         {
-            "email": settings.SERVICE_USER_EMAIL,
+            "email": SERVICE_USER_EMAIL,
             "password_hash": DISABLED_PASSWORD_HASH,
-            "version": settings.CONSENT_VERSION,
+            "version": CONSENT_VERSION,
         },
     )
 

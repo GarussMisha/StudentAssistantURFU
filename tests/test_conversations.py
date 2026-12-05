@@ -35,8 +35,8 @@ async def session() -> AsyncIterator[AsyncSession]:
     async with factory() as db:
         db.add(
             User(
-                email="system@urfu.local",
-                password_hash="!disabled",
+                email="student@urfu.ru",
+                password_hash="hash",
                 consent_at=datetime.now(UTC),
                 consent_version="2026-11-25",
             )
@@ -44,6 +44,11 @@ async def session() -> AsyncIterator[AsyncSession]:
         await db.commit()
         yield db
     await engine.dispose()
+
+
+@pytest.fixture
+async def user(session: AsyncSession) -> User:
+    return (await session.scalars(select(User))).one()
 
 
 def test_title_keeps_short_text():
@@ -104,10 +109,14 @@ def test_invalid_cursor_is_rejected(value):
 
 
 @requires_db
-async def test_first_turn_creates_chat_and_pair(session: AsyncSession):
+async def test_first_turn_creates_chat_and_pair(
+    session: AsyncSession, user: User
+):
     service = ConversationService(session)
 
-    turn = await service.create_turn("Что такое Scrum?", None)
+    turn = await service.create_turn(
+        "Что такое Scrum?", None, user_id=user.id
+    )
 
     assert turn.chat.title == "Что такое Scrum?"
     assert turn.chat.messages_count == 2
@@ -116,17 +125,19 @@ async def test_first_turn_creates_chat_and_pair(session: AsyncSession):
     assert turn.assistant_message.status == "no_reply"
     assert turn.assistant_message.content_md is None
 
-    user = await service.service_user()
     assert turn.chat.user_id == user.id
-    assert user.password_hash == "!disabled"
 
 
 @requires_db
-async def test_second_turn_keeps_title_and_increments_seq(session: AsyncSession):
+async def test_second_turn_keeps_title_and_increments_seq(
+    session: AsyncSession, user: User
+):
     service = ConversationService(session)
-    first = await service.create_turn("Первый вопрос", None)
+    first = await service.create_turn("Первый вопрос", None, user_id=user.id)
 
-    second = await service.create_turn("Второй вопрос", first.chat.id)
+    second = await service.create_turn(
+        "Второй вопрос", first.chat.id, user_id=user.id
+    )
 
     assert second.chat.id == first.chat.id
     assert second.chat.title == "Первый вопрос"
@@ -135,9 +146,11 @@ async def test_second_turn_keeps_title_and_increments_seq(session: AsyncSession)
 
 
 @requires_db
-async def test_chat_limit_is_enforced_without_partial_write(session: AsyncSession):
+async def test_chat_limit_is_enforced_without_partial_write(
+    session: AsyncSession, user: User
+):
     service = ConversationService(session)
-    turn = await service.create_turn("Вопрос", None)
+    turn = await service.create_turn("Вопрос", None, user_id=user.id)
     chat = turn.chat
     for seq in range(3, 39):
         session.add(
@@ -152,11 +165,11 @@ async def test_chat_limit_is_enforced_without_partial_write(session: AsyncSessio
     chat.messages_count = 38
     await session.commit()
 
-    full = await service.create_turn("Последний", chat.id)
+    full = await service.create_turn("Последний", chat.id, user_id=user.id)
     assert full.chat.messages_count == 40
 
     with pytest.raises(ChatLimitReached):
-        await service.create_turn("Лишний", chat.id)
+        await service.create_turn("Лишний", chat.id, user_id=user.id)
 
     count = len(
         (await session.scalars(select(Message).where(Message.chat_id == chat.id)))
@@ -166,20 +179,21 @@ async def test_chat_limit_is_enforced_without_partial_write(session: AsyncSessio
 
 
 @requires_db
-async def test_unknown_chat_is_not_found(session: AsyncSession):
+async def test_unknown_chat_is_not_found(session: AsyncSession, user: User):
     service = ConversationService(session)
 
     with pytest.raises(ChatNotFound):
-        await service.create_turn("Вопрос", 9999)
+        await service.create_turn("Вопрос", 9999, user_id=user.id)
 
     with pytest.raises(ChatNotFound):
-        await service.list_messages(9999)
+        await service.list_messages(9999, user.id)
 
 
 @requires_db
-async def test_chat_list_is_sorted_and_paginated(session: AsyncSession):
+async def test_chat_list_is_sorted_and_paginated(
+    session: AsyncSession, user: User
+):
     service = ConversationService(session)
-    user = await service.service_user()
     now = datetime.now(UTC)
     chats = [
         Chat(
@@ -194,19 +208,22 @@ async def test_chat_list_is_sorted_and_paginated(session: AsyncSession):
     session.add_all(chats)
     await session.commit()
 
-    first, cursor = await service.list_chats(limit=2)
+    first, cursor = await service.list_chats(user.id, limit=2)
     assert [chat.title for chat in first] == ["Чат 0", "Чат 1"]
     assert cursor is not None
 
-    second, next_cursor = await service.list_chats(limit=2, cursor=cursor)
+    second, next_cursor = await service.list_chats(
+        user.id, limit=2, cursor=cursor
+    )
     assert [chat.title for chat in second] == ["Чат 2"]
     assert next_cursor is None
 
 
 @requires_db
-async def test_chat_list_skips_empty_chats(session: AsyncSession):
+async def test_chat_list_skips_empty_chats(
+    session: AsyncSession, user: User
+):
     service = ConversationService(session)
-    user = await service.service_user()
     session.add(
         Chat(
             user_id=user.id,
@@ -218,16 +235,18 @@ async def test_chat_list_skips_empty_chats(session: AsyncSession):
     )
     await session.commit()
 
-    chats, cursor = await service.list_chats()
+    chats, cursor = await service.list_chats(user.id)
 
     assert chats == []
     assert cursor is None
 
 
 @requires_db
-async def test_message_page_and_before_seq(session: AsyncSession):
+async def test_message_page_and_before_seq(
+    session: AsyncSession, user: User
+):
     service = ConversationService(session)
-    turn = await service.create_turn("Вопрос", None)
+    turn = await service.create_turn("Вопрос", None, user_id=user.id)
     chat = turn.chat
     for seq in range(3, 7):
         session.add(
@@ -242,21 +261,25 @@ async def test_message_page_and_before_seq(session: AsyncSession):
     chat.messages_count = 6
     await session.commit()
 
-    page = await service.list_messages(chat.id, limit=2)
+    page = await service.list_messages(chat.id, user.id, limit=2)
     assert [message.seq for message in page.items] == [5, 6]
     assert page.has_more is True
     assert page.oldest_seq == 5
 
-    older = await service.list_messages(chat.id, limit=2, before_seq=5)
+    older = await service.list_messages(
+        chat.id, user.id, limit=2, before_seq=5
+    )
     assert [message.seq for message in older.items] == [3, 4]
     assert older.has_more is True
     assert older.oldest_seq == 3
 
 
 @requires_db
-async def test_finish_message_is_idempotent_and_keeps_snapshot(session: AsyncSession):
+async def test_finish_message_is_idempotent_and_keeps_snapshot(
+    session: AsyncSession, user: User
+):
     service = ConversationService(session)
-    turn = await service.create_turn("Вопрос", None)
+    turn = await service.create_turn("Вопрос", None, user_id=user.id)
     sources = [
         {
             "source_no": 1,
@@ -271,6 +294,7 @@ async def test_finish_message_is_idempotent_and_keeps_snapshot(session: AsyncSes
 
     finished = await service.finish_message(
         turn.assistant_message.id,
+        user_id=user.id,
         content_md="Ответ [1].",
         status="grounded",
         sources=sources,
@@ -282,6 +306,7 @@ async def test_finish_message_is_idempotent_and_keeps_snapshot(session: AsyncSes
 
     again = await service.finish_message(
         turn.assistant_message.id,
+        user_id=user.id,
         content_md="Другой",
         status="ungrounded",
     )
@@ -291,12 +316,15 @@ async def test_finish_message_is_idempotent_and_keeps_snapshot(session: AsyncSes
 
 
 @requires_db
-async def test_stopped_empty_message_is_saved(session: AsyncSession):
+async def test_stopped_empty_message_is_saved(
+    session: AsyncSession, user: User
+):
     service = ConversationService(session)
-    turn = await service.create_turn("Вопрос", None)
+    turn = await service.create_turn("Вопрос", None, user_id=user.id)
 
     stopped = await service.finish_message(
         turn.assistant_message.id,
+        user_id=user.id,
         content_md="",
         status="stopped",
         sources=[],
@@ -309,18 +337,81 @@ async def test_stopped_empty_message_is_saved(session: AsyncSession):
 
 
 @requires_db
-async def test_history_skips_current_turn_and_maps_statuses(session: AsyncSession):
+async def test_history_skips_current_turn_and_maps_statuses(
+    session: AsyncSession, user: User
+):
     service = ConversationService(session)
-    first = await service.create_turn("Первый", None)
+    first = await service.create_turn("Первый", None, user_id=user.id)
     await service.finish_message(
         first.assistant_message.id,
+        user_id=user.id,
         content_md="Первый ответ",
         status="grounded",
     )
-    second = await service.create_turn("Второй", first.chat.id)
+    second = await service.create_turn(
+        "Второй", first.chat.id, user_id=user.id
+    )
 
     history = await service.load_history(first.chat.id, before_seq=second.user_message.seq)
 
     assert [message.role for message in history] == ["user", "assistant"]
     assert history[0].content == "Первый"
     assert history[1].content == "Первый ответ"
+
+
+@requires_db
+async def test_other_user_cannot_read_or_finish_foreign_chat(
+    session: AsyncSession, user: User
+):
+    service = ConversationService(session)
+    turn = await service.create_turn("Вопрос", None, user_id=user.id)
+    other = User(
+        email="other@urfu.ru",
+        password_hash="hash",
+        consent_at=datetime.now(UTC),
+        consent_version="2026-11-25",
+    )
+    session.add(other)
+    await session.commit()
+
+    with pytest.raises(ChatNotFound):
+        await service.get_chat(turn.chat.id, other.id)
+    with pytest.raises(ChatNotFound):
+        await service.list_messages(turn.chat.id, other.id)
+    with pytest.raises(ChatNotFound):
+        await service.finish_message(
+            turn.assistant_message.id,
+            user_id=other.id,
+            content_md="Чужой ответ",
+            status="grounded",
+        )
+
+    assert await service.get_chat(turn.chat.id, user.id) is not None
+
+
+@requires_db
+async def test_delete_history_removes_only_owner_chats(
+    session: AsyncSession, user: User
+):
+    service = ConversationService(session)
+    first = await service.create_turn("Первый", None, user_id=user.id)
+    second = await service.create_turn("Второй", None, user_id=user.id)
+    other = User(
+        email="other@urfu.ru",
+        password_hash="hash",
+        consent_at=datetime.now(UTC),
+        consent_version="2026-11-25",
+    )
+    session.add(other)
+    await session.commit()
+    await service.create_turn("Чужой", None, user_id=other.id)
+
+    stopped: list[int] = []
+    removed = await service.delete_history(user.id, on_chat=stopped.append)
+
+    assert removed == 2
+    assert set(stopped) == {first.chat.id, second.chat.id}
+    remaining = (await session.scalars(select(Chat))).all()
+    assert [chat.user_id for chat in remaining] == [other.id]
+    other_chats, _ = await service.list_chats(other.id)
+    assert len(other_chats) == 1

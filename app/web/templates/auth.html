@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block title %}Вход — URFU Agent{% endblock %}
+{% block content %}
+<main class="auth-page">
+  <section class="auth-card" aria-labelledby="auth-title">
+    <a class="brand auth-brand" href="/" aria-label="URFU Agent, главная">
+      <span class="brand-mark" aria-hidden="true">U</span>
+      <span class="brand-text">URFU <strong>Agent</strong></span>
+    </a>
+    <h1 id="auth-title">Вход в ассистента</h1>
+    <p class="auth-lead">Аккаунт нужен, чтобы хранить ваши чаты и оценки отдельно от других.</p>
+
+    <div class="auth-tabs" role="tablist" aria-label="Вход или регистрация">
+      <button class="auth-tab{% if active_tab == 'login' %} active{% endif %}" id="tab-login" type="button" role="tab" aria-selected="{{ 'true' if active_tab == 'login' else 'false' }}" aria-controls="panel-login" data-tab="login">Вход</button>
+      <button class="auth-tab{% if active_tab == 'register' %} active{% endif %}" id="tab-register" type="button" role="tab" aria-selected="{{ 'true' if active_tab == 'register' else 'false' }}" aria-controls="panel-register" data-tab="register">Регистрация</button>
+    </div>
+
+    <section id="panel-login" class="auth-panel{% if active_tab != 'login' %} hidden{% endif %}" role="tabpanel" aria-labelledby="tab-login">
+      {% if active_tab == 'login' and form_error %}
+      <p class="form-error" role="alert">{{ form_error }}</p>
+      {% endif %}
+      <form class="auth-form" method="post" action="/auth/login" autocomplete="on">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="next" value="{{ next_path }}">
+        <label class="field" for="login-email">
+          <span class="field-label">Email</span>
+          <input id="login-email" name="email" type="email" inputmode="email" autocomplete="email" maxlength="254" required value="{{ values.get('email', '') if active_tab == 'login' else '' }}">
+          {% if active_tab == 'login' and errors.get('email') %}<span class="field-error">{{ errors['email'] }}</span>{% endif %}
+        </label>
+        <label class="field" for="login-password">
+          <span class="field-label">Пароль</span>
+          <input id="login-password" name="password" type="password" autocomplete="current-password" minlength="8" maxlength="128" required>
+        </label>
+        <button class="primary-button" type="submit">Войти</button>
+        <button class="link-button forgot-button" type="button" data-open-modal="forgot-modal">Забыли пароль?</button>
+      </form>
+    </section>
+
+    <section id="panel-register" class="auth-panel{% if active_tab != 'register' %} hidden{% endif %}" role="tabpanel" aria-labelledby="tab-register">
+      <form class="auth-form" method="post" action="/auth/register" autocomplete="on">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label class="field" for="register-email">
+          <span class="field-label">Email</span>
+          <input id="register-email" name="email" type="email" inputmode="email" autocomplete="email" maxlength="254" required value="{{ values.get('email', '') if active_tab == 'register' else '' }}">
+          {% if active_tab == 'register' and errors.get('email') %}<span class="field-error">{{ errors['email'] }}</span>{% endif %}
+        </label>
+        <label class="field" for="register-password">
+          <span class="field-label">Пароль</span>
+          <input id="register-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
+          <span class="field-hint">От 8 до 128 символов</span>
+          {% if active_tab == 'register' and errors.get('password') %}<span class="field-error">{{ errors['password'] }}</span>{% endif %}
+        </label>
+        <label class="field" for="register-confirm">
+          <span class="field-label">Повторите пароль</span>
+          <input id="register-confirm" name="password_confirm" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
+          {% if active_tab == 'register' and errors.get('password_confirm') %}<span class="field-error">{{ errors['password_confirm'] }}</span>{% endif %}
+        </label>
+        <label class="field checkbox-field" for="register-consent">
+          <input id="register-consent" name="consent" type="checkbox" value="on" required>
+          <span>Согласен с <button class="link-button inline-link" type="button" data-open-modal="consent-modal">правилами проекта и обработкой ПДн</button></span>
+          {% if active_tab == 'register' and errors.get('consent') %}<span class="field-error">{{ errors['consent'] }}</span>{% endif %}
+        </label>
+        <button class="primary-button" type="submit">Создать аккаунт</button>
+      </form>
+    </section>
+  </section>
+</main>
+
+<div class="modal-backdrop" id="consent-modal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="consent-modal-title" tabindex="-1">
+    <div class="modal-head">
+      <h2 id="consent-modal-title">Правила и обработка ПДн</h2>
+      <button class="icon-button" type="button" data-close-modal aria-label="Закрыть">✕</button>
+    </div>
+    <div class="modal-body">
+      {% include "legal/consent.html" %}
+    </div>
+    <div class="modal-foot">
+      <button class="primary-button" type="button" data-close-modal>Понятно</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="forgot-modal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="forgot-modal-title" tabindex="-1">
+    <div class="modal-head">
+      <h2 id="forgot-modal-title">Восстановление пароля</h2>
+      <button class="icon-button" type="button" data-close-modal aria-label="Закрыть">✕</button>
+    </div>
+    <div class="modal-body">
+      <p>Напишите с той же почты, на которую зарегистрирован аккаунт, на адрес поддержки. Администратор вышлет новый пароль.</p>
+      <p class="support-email" id="support-email">{{ support_email }}</p>
+    </div>
+    <div class="modal-foot">
+      <button class="secondary-button" type="button" id="copy-support">Скопировать адрес</button>
+      <button class="primary-button" type="button" data-close-modal>Закрыть</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/auth.js" defer></script>{% endblock %}

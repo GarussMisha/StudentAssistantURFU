@@ -13,6 +13,10 @@
     currentSources: [],
     rawByMessage: new Map(),
     loadToken: 0,
+    oldestSeq: null,
+    historyHasMore: false,
+    historyLoading: false,
+    historyButton: null,
   };
 
   const els = {
@@ -132,6 +136,23 @@
     }
   }
 
+  function csrfToken() {
+    return $('meta[name="csrf-token"]')?.content || "";
+  }
+
+  function redirectToAuth() {
+    const next = `${window.location.pathname}${window.location.search}`;
+    window.location.href = `/auth?next=${encodeURIComponent(next)}`;
+  }
+
+  function handleUnauthorized(response) {
+    if (response.status === 401) {
+      redirectToAuth();
+      return true;
+    }
+    return false;
+  }
+
   function localDayKey(value) {
     const parts = new Intl.DateTimeFormat("en-CA", {
       timeZone: timezone,
@@ -226,6 +247,7 @@
   async function loadChats() {
     try {
       const response = await fetch("/api/chats?limit=15", { credentials: "same-origin" });
+      if (handleUnauthorized(response)) return;
       if (!response.ok) throw await readJsonError(response);
       const data = await response.json();
       state.chats = data.items || [];
@@ -379,6 +401,86 @@
     wrap.append(box);
   }
 
+  function renderRating(wrap, message) {
+    if (!message || message.role !== "assistant" || message.status === "no_reply") {
+      return;
+    }
+    const rating = message.rating || null;
+    const box = document.createElement("div");
+    box.className = "rating";
+    const actions = document.createElement("div");
+    actions.className = "rating-actions";
+    const like = document.createElement("button");
+    like.type = "button";
+    like.className = "rating-button";
+    like.textContent = "Лайк";
+    const dislike = document.createElement("button");
+    dislike.type = "button";
+    dislike.className = "rating-button";
+    dislike.textContent = "Дизлайк";
+    const panel = document.createElement("div");
+    panel.className = "rating-comment";
+    const textarea = document.createElement("textarea");
+    textarea.rows = 2;
+    textarea.maxLength = 1000;
+    textarea.placeholder = "Дайте комментарий";
+    textarea.setAttribute("aria-label", "Комментарий к оценке");
+    const submit = document.createElement("button");
+    submit.type = "button";
+    submit.className = "link-button";
+    submit.textContent = "Отправить";
+    panel.append(textarea, submit);
+    actions.append(like, dislike);
+    box.append(actions, panel);
+
+    let current = rating?.value || null;
+    textarea.value = rating?.comment || "";
+
+    function paint() {
+      like.setAttribute("aria-pressed", current === "like" ? "true" : "false");
+      dislike.setAttribute("aria-pressed", current === "dislike" ? "true" : "false");
+      panel.hidden = !current;
+    }
+
+    async function send(value, comment) {
+      const response = await fetch(`/api/messages/${message.id}/rating`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrfToken(),
+        },
+        body: JSON.stringify({ value, comment }),
+        credentials: "same-origin",
+      });
+      if (handleUnauthorized(response)) return null;
+      if (!response.ok) {
+        const error = await readJsonError(response);
+        showToast(error.message);
+        return null;
+      }
+      return response.json();
+    }
+
+    async function choose(value) {
+      const data = await send(value, textarea.value);
+      if (!data) return;
+      current = data.value;
+      paint();
+      showToast("Оценка сохранена", "ok");
+      if (current) textarea.focus();
+    }
+
+    like.addEventListener("click", () => choose("like"));
+    dislike.addEventListener("click", () => choose("dislike"));
+    submit.addEventListener("click", async () => {
+      const data = await send(current, textarea.value);
+      if (data) showToast("Комментарий сохранён", "ok");
+    });
+
+    paint();
+    wrap.append(box);
+  }
+
   function renderStatusNote(wrap, status, previousQuestion) {
     if (status !== "no_reply" && status !== "stopped") return;
     const note = document.createElement("div");
@@ -402,7 +504,7 @@
     wrap.append(note);
   }
 
-  function renderMessage(message, previousQuestion) {
+  function renderMessage(message, previousQuestion, parent = els.messages) {
     const isUser = message.role === "user";
     const wrap = document.createElement("div");
     wrap.className = `msg ${isUser ? "user" : "assistant"}`;
@@ -412,8 +514,8 @@
     if (isUser) {
       bubble.textContent = message.content_md || "";
       wrap.append(bubble);
-      els.messages.append(wrap);
-      return;
+      parent.append(wrap);
+      return wrap;
     }
     const content = document.createElement("div");
     content.className = "content";
@@ -431,7 +533,71 @@
       enhanceCitations(content, message.id);
     }
     renderSources(wrap, message.id, message.sources || []);
-    els.messages.append(wrap);
+    renderRating(wrap, message);
+    parent.append(wrap);
+    return wrap;
+  }
+
+  function clearHistoryControls() {
+    state.historyButton?.remove();
+    state.historyButton = null;
+    state.oldestSeq = null;
+    state.historyHasMore = false;
+    state.historyLoading = false;
+  }
+
+  function updateHistoryButton() {
+    if (!state.historyHasMore) {
+      state.historyButton?.remove();
+      state.historyButton = null;
+      return;
+    }
+    if (state.historyButton) return;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "load-more link-button";
+    button.textContent = "Загрузить ещё";
+    button.addEventListener("click", loadOlder);
+    state.historyButton = button;
+    els.messages.prepend(button);
+  }
+
+  async function loadOlder() {
+    if (!state.chatId || !state.historyHasMore || state.historyLoading) return;
+    if (state.oldestSeq == null) return;
+    const token = state.loadToken;
+    state.historyLoading = true;
+    const heightBefore = els.messages.scrollHeight;
+    const topBefore = els.messages.scrollTop;
+    try {
+      const response = await fetch(
+        `/api/chats/${state.chatId}/messages?limit=20&before_seq=${state.oldestSeq}`,
+        { credentials: "same-origin" },
+      );
+      if (handleUnauthorized(response)) return;
+      if (!response.ok) throw await readJsonError(response);
+      const data = await response.json();
+      if (token !== state.loadToken) return;
+      const fragment = document.createDocumentFragment();
+      let previousQuestion = "";
+      (data.items || []).forEach((message) => {
+        if (message.role === "user") previousQuestion = message.content_md || "";
+        renderMessage(message, previousQuestion, fragment);
+      });
+      const anchor = state.historyButton
+        ? state.historyButton.nextSibling
+        : els.messages.firstChild;
+      els.messages.insertBefore(fragment, anchor);
+      els.messages.scrollTop = topBefore + (els.messages.scrollHeight - heightBefore);
+      state.oldestSeq = data.oldest_seq;
+      state.historyHasMore = Boolean(data.has_more);
+      updateHistoryButton();
+    } catch (error) {
+      if (token !== state.loadToken) return;
+      if (error instanceof HttpError) showToast(error.message);
+    } finally {
+      state.historyLoading = false;
+    }
   }
 
   async function openChat(chatId) {
@@ -441,6 +607,7 @@
     }
     const token = ++state.loadToken;
     state.chatId = chatId;
+    clearHistoryControls();
     resetLimit();
     renderChats();
     els.messages.replaceChildren();
@@ -449,9 +616,10 @@
     loading.textContent = "Загружаю историю…";
     els.messages.append(loading);
     try {
-      const response = await fetch(`/api/chats/${chatId}/messages?limit=40`, {
+      const response = await fetch(`/api/chats/${chatId}/messages?limit=2`, {
         credentials: "same-origin",
       });
+      if (handleUnauthorized(response)) return;
       if (!response.ok) throw await readJsonError(response);
       const data = await response.json();
       if (token !== state.loadToken) return;
@@ -461,6 +629,9 @@
         if (message.role === "user") previousQuestion = message.content_md || "";
         renderMessage(message, previousQuestion);
       });
+      state.oldestSeq = data.oldest_seq;
+      state.historyHasMore = Boolean(data.has_more);
+      updateHistoryButton();
       const chat = state.chats.find((item) => item.id === chatId);
       els.heading.textContent = chat?.title || "URFU Agent";
       scrollToBottom();
@@ -492,6 +663,7 @@
     state.currentQuestion = "";
     state.currentAssistant = null;
     state.currentSources = [];
+    clearHistoryControls();
     resetLimit();
     els.messages.innerHTML = startScreenHtml;
     els.heading.textContent = "URFU Agent";
@@ -523,6 +695,12 @@
     if (raw) addCopyButton(assistant.bubble, String(data.message_id), raw);
     enhanceCitations(assistant.content, data.message_id);
     renderSources(assistant.wrap, data.message_id, state.currentSources);
+    renderRating(assistant.wrap, {
+      id: data.message_id,
+      role: "assistant",
+      status: data.status,
+      rating: null,
+    });
     scrollToBottom();
   }
 
@@ -559,11 +737,15 @@
         headers: {
           "Content-Type": "application/json",
           Accept: "text/event-stream",
+          "X-CSRF-Token": csrfToken(),
         },
         body: JSON.stringify({ chat_id: chatIdAtStart, text }),
         credentials: "same-origin",
         signal: state.controller.signal,
       });
+      if (handleUnauthorized(response)) {
+        throw new HttpError("Требуется вход", 401, "unauthorized");
+      }
       if (!response.ok) throw await readJsonError(response);
       if (!response.body) throw new Error("Поток недоступен");
 
@@ -600,6 +782,9 @@
       }
     } catch (error) {
       if (error.name === "AbortError") {
+        return;
+      }
+      if (error instanceof HttpError && error.code === "unauthorized") {
         return;
       }
       setBusy(false);
@@ -642,10 +827,12 @@
     const assistant = state.currentAssistant;
     if (chatId) {
       try {
-        await fetch(`/api/chats/${chatId}/stop`, {
+        const response = await fetch(`/api/chats/${chatId}/stop`, {
           method: "POST",
+          headers: { "X-CSRF-Token": csrfToken() },
           credentials: "same-origin",
         });
+        if (handleUnauthorized(response)) return;
       } catch (_) {
         showToast("Не удалось отправить остановку");
       }
@@ -726,6 +913,10 @@
     els.overlay.addEventListener("click", closeDrawer);
     els.menuCollapse?.addEventListener("click", toggleCollapse);
 
+    els.messages.addEventListener("scroll", () => {
+      if (els.messages.scrollTop < 80) loadOlder();
+    });
+
     els.messages.addEventListener("click", (event) => {
       const example = event.target.closest(".example");
       if (example) {
@@ -757,6 +948,13 @@
     restoreCollapse();
     bindEvents();
     loadChats();
+    try {
+      const pending = sessionStorage.getItem("pendingToast");
+      if (pending) {
+        sessionStorage.removeItem("pendingToast");
+        showToast(pending, "ok");
+      }
+    } catch (_) {}
   }
 
   init();

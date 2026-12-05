@@ -9,15 +9,15 @@ import base64
 import binascii
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import select, tuple_
+from sqlalchemy import delete, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
-from app.db.models import Chat, Message, User
+from app.db.models import Chat, Message
 from app.rag.history import ChatMessage
 
 TITLE_LIMIT = 60
@@ -41,10 +41,6 @@ class ChatNotFound(Exception):
 
 class ChatLimitReached(Exception):
     """В чате уже нельзя создать пару сообщений."""
-
-
-class ServiceUserMissing(RuntimeError):
-    """Служебный пользователь не создан миграцией."""
 
 
 @dataclass(frozen=True)
@@ -149,37 +145,26 @@ class ConversationService:
         self.session = session
         self.settings = settings or get_settings()
 
-    async def service_user(self) -> User:
-        """Владелец чатов до M3; отсутствие записи — ошибка миграции."""
-        user = await self.session.scalar(
-            select(User).where(User.email == self.settings.SERVICE_USER_EMAIL)
-        )
-        if user is None:
-            raise ServiceUserMissing(
-                "служебный пользователь не создан: примените миграцию 0002"
-            )
-        return user
-
-    async def get_chat(self, chat_id: int) -> Chat:
-        """Чат служебного пользователя или `ChatNotFound`."""
-        user = await self.service_user()
+    async def get_chat(self, chat_id: int, user_id: int) -> Chat:
+        """Чат владельца или `ChatNotFound` (чужой объект тоже не найден)."""
         chat = await self.session.scalar(
-            select(Chat).where(Chat.id == chat_id, Chat.user_id == user.id)
+            select(Chat).where(Chat.id == chat_id, Chat.user_id == user_id)
         )
         if chat is None:
             raise ChatNotFound(chat_id)
         return chat
 
-    async def create_turn(self, text: str, chat_id: int | None) -> Turn:
+    async def create_turn(
+        self, text: str, chat_id: int | None, *, user_id: int
+    ) -> Turn:
         """Создать чат (если нужно) и пару «вопрос + no_reply» одной транзакцией."""
-        user = await self.service_user()
         max_messages = self.settings.CHAT_MAX_MESSAGES
         if max_messages < 2:
             raise ChatLimitReached(chat_id)
 
         if chat_id is None:
             chat = Chat(
-                user_id=user.id,
+                user_id=user_id,
                 title=make_chat_title(text),
                 messages_count=0,
             )
@@ -188,7 +173,7 @@ class ConversationService:
         else:
             chat = await self.session.scalar(
                 select(Chat)
-                .where(Chat.id == chat_id, Chat.user_id == user.id)
+                .where(Chat.id == chat_id, Chat.user_id == user_id)
                 .with_for_update()
             )
             if chat is None:
@@ -219,12 +204,15 @@ class ConversationService:
         return Turn(chat=chat, user_message=user_message, assistant_message=assistant_message)
 
     async def list_chats(
-        self, *, limit: int = 15, cursor: str | None = None
+        self,
+        user_id: int,
+        *,
+        limit: int = 15,
+        cursor: str | None = None,
     ) -> tuple[list[Chat], str | None]:
-        """Чаты с сообщениями, сначала самые свежие."""
-        user = await self.service_user()
+        """Чаты владельца с сообщениями, сначала самые свежие."""
         stmt = select(Chat).where(
-            Chat.user_id == user.id, Chat.messages_count > 0
+            Chat.user_id == user_id, Chat.messages_count > 0
         )
         if cursor:
             position = decode_cursor(cursor)
@@ -244,12 +232,13 @@ class ConversationService:
     async def list_messages(
         self,
         chat_id: int,
+        user_id: int,
         *,
         limit: int = 20,
         before_seq: int | None = None,
     ) -> MessagePage:
-        """Лента чата: последние `limit` или всё старше `before_seq`."""
-        await self.get_chat(chat_id)
+        """Лента чата владельца: последние `limit` или всё старше `before_seq`."""
+        await self.get_chat(chat_id, user_id)
         stmt = select(Message).where(Message.chat_id == chat_id)
         if before_seq is not None:
             stmt = stmt.where(Message.seq < before_seq)
@@ -264,13 +253,18 @@ class ConversationService:
         self,
         message_id: int,
         *,
+        user_id: int,
         content_md: str | None,
         status: str,
         sources: Sequence[dict] | None = None,
         meta: dict | None = None,
     ) -> Message:
         """Заменить `no_reply` финальным статусом; повторный вызов безопасен."""
-        message = await self.session.get(Message, message_id)
+        message = await self.session.scalar(
+            select(Message)
+            .join(Chat, Chat.id == Message.chat_id)
+            .where(Message.id == message_id, Chat.user_id == user_id)
+        )
         if message is None or message.role != "assistant":
             raise ChatNotFound(message_id)
         if message.status != "no_reply":
@@ -281,6 +275,31 @@ class ConversationService:
         message.meta = dict(meta or {})
         await self.session.commit()
         return message
+
+    async def delete_history(
+        self, user_id: int, *, on_chat: Callable[[int], None] | None = None
+    ) -> int:
+        """Жёстко удалить все чаты владельца; каскад чистит сообщения и оценки.
+
+        `on_chat(chat_id)` вызывается до удаления (остановка активных стримов).
+        Возвращает число удалённых чатов, включая `0`.
+        """
+        chat_ids = list(
+            (
+                await self.session.scalars(
+                    select(Chat.id).where(Chat.user_id == user_id)
+                )
+            ).all()
+        )
+        if on_chat is not None:
+            for chat_id in chat_ids:
+                on_chat(chat_id)
+        if chat_ids:
+            await self.session.execute(
+                delete(Chat).where(Chat.user_id == user_id)
+            )
+        await self.session.commit()
+        return len(chat_ids)
 
     async def load_history(
         self, chat_id: int, *, before_seq: int, limit: int | None = None

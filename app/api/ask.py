@@ -1,17 +1,18 @@
-"""Временный эндпоинт ответа на вопрос.
+"""Отладочный эндпоинт ответа на вопрос.
 
 Контракт — `openspec/specs/api-contracts/spec.md`: нестриминговый JSON-ответ,
-необязательная история диалога. До M2 (`POST /api/messages` + SSE) эндпоинт
-доступен без сессии и будет заменён; ошибки отдаются в общем конверте.
+необязательная история диалога. Как и остальные `/api/*`, требует сессию и CSRF;
+ошибки отдаются в общем конверте.
 """
 
 from dataclasses import asdict
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 
+from app.api.deps import get_current_user, require_csrf
 from app.api.errors import error_response
 from app.rag.answer import RagResult
 from app.rag.embeddings import EmbeddingError
@@ -55,8 +56,13 @@ def answer_payload(result: RagResult) -> dict[str, Any]:
 
 
 @router.post("/ask")
-async def ask(payload: AskRequest, request: Request) -> JSONResponse:
-    """Ответ по базе знаний; без сессии до появления аутентификации (M3)."""
+async def ask(
+    payload: AskRequest,
+    request: Request,
+    _user: Annotated[object, Depends(get_current_user)],
+    _csrf: Annotated[None, Depends(require_csrf)],
+) -> JSONResponse:
+    """Ответ по базе знаний в контексте владельца сессии."""
     history = [
         ChatMessage(role=item.role, content=item.content) for item in payload.history
     ]

@@ -1,0 +1,201 @@
+"""Страницы входа и регистрации: формы, cookie, ошибки и CSRF (нужен TEST_DATABASE_URL)."""
+
+import os
+
+import httpx
+import pytest
+from app.db.models import User
+from app.db.session import get_session
+from app.main import create_app
+from app.services.sessions import CSRF_COOKIE, SESSION_COOKIE
+from sqlalchemy import select
+
+pytestmark = pytest.mark.skipif(
+    not os.environ.get("TEST_DATABASE_URL"),
+    reason="TEST_DATABASE_URL не задан",
+)
+
+
+def _app(factory):
+    app = create_app()
+
+    async def override_session():
+        async with factory() as session:
+            yield session
+
+    app.dependency_overrides[get_session] = override_session
+    return app
+
+
+def _client(factory) -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=_app(factory)),
+        base_url="http://test",
+    )
+
+
+async def _register(client, email="student@urfu.ru", password="пароль123"):
+    await client.get("/auth")
+    csrf = client.cookies.get(CSRF_COOKIE)
+    return await client.post(
+        "/auth/register",
+        data={
+            "csrf_token": csrf,
+            "email": email,
+            "password": password,
+            "password_confirm": password,
+            "consent": "on",
+        },
+    )
+
+
+async def test_auth_page_renders_forms_and_sets_csrf_cookie(db_factory):
+    async with _client(db_factory) as client:
+        response = await client.get("/auth")
+
+    assert response.status_code == 200
+    assert "Вход" in response.text
+    assert "Регистрация" in response.text
+    assert 'name="consent"' in response.text
+    assert "Забыли пароль?" in response.text
+    assert "garussm@gmail.com" in response.text
+    assert 'name="csrf_token"' in response.text
+    assert client.cookies.get(CSRF_COOKIE)
+
+
+async def test_register_creates_user_and_redirects(db_factory):
+    async with _client(db_factory) as client:
+        response = await _register(client)
+
+        assert response.status_code == 303
+        assert response.headers["location"] == "/"
+        assert client.cookies.get(SESSION_COOKIE)
+        assert client.cookies.get(CSRF_COOKIE) != "anon"
+
+        async with db_factory() as session:
+            user = (await session.scalars(select(User))).one()
+        assert user.email == "student@urfu.ru"
+
+
+async def test_register_field_errors_are_rendered(db_factory):
+    async with _client(db_factory) as client:
+        await client.get("/auth")
+        response = await client.post(
+            "/auth/register",
+            data={
+                "csrf_token": client.cookies.get(CSRF_COOKIE),
+                "email": "не-email",
+                "password": "short",
+                "password_confirm": "other",
+            },
+        )
+
+    assert response.status_code == 200
+    assert "Введите корректный email" in response.text
+    assert "Пароль должен быть от 8 до 128 символов" in response.text
+    assert "Пароли не совпадают" in response.text
+    assert "Отметьте согласие" in response.text
+    assert not client.cookies.get(SESSION_COOKIE)
+
+
+async def test_login_success_and_local_next(db_factory):
+    async with _client(db_factory) as client:
+        await _register(client)
+        csrf = client.cookies.get(CSRF_COOKIE)
+        response = await client.post(
+            "/auth/login",
+            data={
+                "csrf_token": csrf,
+                "email": " STUDENT@urfu.ru ",
+                "password": "пароль123",
+                "next": "/profile",
+            },
+        )
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/profile"
+
+
+async def test_login_external_next_falls_back_to_root(db_factory):
+    async with _client(db_factory) as client:
+        await _register(client)
+        csrf = client.cookies.get(CSRF_COOKIE)
+        response = await client.post(
+            "/auth/login",
+            data={
+                "csrf_token": csrf,
+                "email": "student@urfu.ru",
+                "password": "пароль123",
+                "next": "//evil.com",
+            },
+        )
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"
+
+
+async def test_login_failure_shows_generic_message(db_factory):
+    async with _client(db_factory) as client:
+        await _register(client)
+        csrf = client.cookies.get(CSRF_COOKIE)
+        response = await client.post(
+            "/auth/login",
+            data={
+                "csrf_token": csrf,
+                "email": "student@urfu.ru",
+                "password": "неверный",
+            },
+        )
+
+    assert response.status_code == 200
+    assert "Неверный email или пароль" in response.text
+
+
+async def test_missing_csrf_is_rejected(db_factory):
+    async with _client(db_factory) as client:
+        response = await client.post(
+            "/auth/login",
+            data={"email": "student@urfu.ru", "password": "пароль123"},
+        )
+
+    assert response.status_code == 403
+
+
+async def test_authenticated_user_is_redirected_from_auth(db_factory):
+    async with _client(db_factory) as client:
+        await _register(client)
+        response = await client.get("/auth")
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"
+
+
+async def test_logs_contain_user_id_but_not_password(db_factory, caplog):
+    marker = "УНИКАЛЬНЫЙ_ПАРОЛЬ_999"
+    async with _client(db_factory) as client:
+        with caplog.at_level("INFO"):
+            await _register(client, password=marker)
+            await client.get("/api/chats")
+
+    assert marker not in caplog.text
+    assert "user_id" in caplog.text
+    assert "request_id" in caplog.text
+
+
+async def test_chat_page_requires_session_and_logout_works(db_factory):
+    async with _client(db_factory) as client:
+        anonymous = await client.get("/", follow_redirects=False)
+        assert anonymous.status_code == 303
+        assert anonymous.headers["location"] == "/auth?next=/"
+
+        await _register(client)
+        page = await client.get("/")
+        assert page.status_code == 200
+        assert "Чем помочь с проектом?" in page.text
+        assert "student@urfu.ru" in page.text
+
+        csrf = client.cookies.get(CSRF_COOKIE)
+        logout = await client.post("/auth/logout", data={"csrf_token": csrf})
+        assert logout.status_code == 303
+        assert logout.headers["location"] == "/auth"
+        assert not client.cookies.get(SESSION_COOKIE)

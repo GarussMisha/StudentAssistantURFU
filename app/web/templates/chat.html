@@ -23,7 +23,10 @@
     </nav>
 
     <div class="sidebar-foot">
-      <span class="foot-note">Локальный стенд · до входа (M3)</span>
+      <a class="profile-link" href="/profile" title="Профиль">
+        <span class="avatar" aria-hidden="true">{{ avatar }}</span>
+        <span class="foot-email">{{ email }}</span>
+      </a>
       <span class="foot-version">v{{ app_version }}</span>
     </div>
   </aside>
@@ -81,3 +84,4 @@
   </main>
 </div>
 {% endblock %}
+{% block scripts %}<script src="/static/chat.js" defer></script>{% endblock %}

@@ -1,21 +1,19 @@
 """Страница чата: серверный каркас, статика и начальное состояние.
 
-До M3 страница открыта без сессии; после появления auth здесь появится
-редирект на `/auth?next=/` (web-chat spec).
+Без валидной сессии запрос перенаправляется `303` на `/auth?next=/` (web-chat).
 """
 
 import asyncio
-from pathlib import Path
+from typing import Annotated
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
-from fastapi.templating import Jinja2Templates
 
+from app.api.deps import AuthContext, get_auth
 from app.api.health import kb_status, load_kb_stats
 from app.core.config import get_settings
+from app.web.templating import BASE_DIR, templates
 
-BASE_DIR = Path(__file__).resolve().parent
-templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 router = APIRouter(tags=["web"])
 
 EXAMPLES = (
@@ -36,7 +34,10 @@ async def current_kb_status() -> str:
 
 
 @router.get("/", response_class=HTMLResponse)
-async def chat_page(request: Request) -> HTMLResponse:
+async def chat_page(
+    request: Request,
+    context: Annotated[AuthContext, Depends(get_auth)],
+) -> HTMLResponse:
     """Каркас чата; лента и список подгружаются из API."""
     settings = get_settings()
     return templates.TemplateResponse(
@@ -47,5 +48,11 @@ async def chat_page(request: Request) -> HTMLResponse:
             "kb_status": await current_kb_status(),
             "examples": EXAMPLES,
             "app_version": settings.APP_VERSION,
+            "csrf_token": context.session.csrf_token,
+            "email": context.user.email,
+            "avatar": context.user.email[:1].upper(),
         },
     )
+
+
+__all__ = ["BASE_DIR", "router"]

@@ -1,6 +1,10 @@
 """Веб-страница чата: каркас, статика и баннер пустой базы."""
 
+from datetime import UTC, datetime
+
+from app.api.deps import AuthContext, get_auth
 from app.api.health import KbStats
+from app.db.models import User, UserSession
 from app.main import create_app
 from app.web import router as web_router
 from fastapi.testclient import TestClient
@@ -14,9 +18,34 @@ async def _empty_stats():
     return KbStats()
 
 
+def _app():
+    app = create_app()
+    user = User(
+        id=1,
+        email="student@urfu.ru",
+        password_hash="hash",
+        consent_at=datetime.now(UTC),
+        consent_version="2026-11-25",
+        created_at=datetime.now(UTC),
+    )
+    session = UserSession(
+        id=1,
+        user_id=1,
+        token_hash=b"token",
+        csrf_token="csrf",
+        created_at=datetime.now(UTC),
+        last_seen_at=datetime.now(UTC),
+        expires_at=datetime.now(UTC),
+    )
+    app.dependency_overrides[get_auth] = lambda: AuthContext(
+        user=user, session=session
+    )
+    return app
+
+
 def test_chat_page_renders_shell(monkeypatch):
     monkeypatch.setattr(web_router, "load_kb_stats", _ready_stats)
-    client = TestClient(create_app())
+    client = TestClient(_app())
 
     response = client.get("/")
 
@@ -28,11 +57,14 @@ def test_chat_page_renders_shell(monkeypatch):
     assert 'data-timezone="Asia/Yekaterinburg"' in response.text
     assert 'id="kb-banner"' in response.text
     assert "База знаний пока не проиндексирована" in response.text
+    assert '<meta name="csrf-token" content="csrf">' in response.text
+    assert 'href="/profile"' in response.text
+    assert "student@urfu.ru" in response.text
 
 
 def test_empty_kb_shows_banner(monkeypatch):
     monkeypatch.setattr(web_router, "load_kb_stats", _empty_stats)
-    client = TestClient(create_app())
+    client = TestClient(_app())
 
     response = client.get("/")
 
@@ -42,7 +74,7 @@ def test_empty_kb_shows_banner(monkeypatch):
 
 
 def test_static_assets_are_served():
-    client = TestClient(create_app())
+    client = TestClient(_app())
 
     css = client.get("/static/app.css")
     js = client.get("/static/chat.js")

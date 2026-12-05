@@ -10,16 +10,18 @@ import json
 from collections.abc import AsyncIterator
 from contextlib import suppress
 from dataclasses import asdict
-from typing import Annotated
+from typing import Annotated, Literal
 
 import structlog
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.api.deps import get_current_user, require_csrf
 from app.api.errors import error_response
-from app.db.session import get_session_factory
+from app.db.models import User
+from app.db.session import get_session, get_session_factory
 from app.rag.answer import RagCompleted, RagDelta
 from app.rag.embeddings import EmbeddingError
 from app.rag.llm import LLMError
@@ -30,6 +32,12 @@ from app.services.conversations import (
     ConversationService,
 )
 from app.services.rag_answer import build_rag_service
+from app.services.ratings import (
+    RatingCommentTooLong,
+    RatingNotFound,
+    RatingService,
+    rating_payload,
+)
 from app.services.streams import (
     LLMScheduler,
     SchedulerBusy,
@@ -57,6 +65,13 @@ class MessageCreate(BaseModel):
     text: MessageText
 
 
+class RatingUpdate(BaseModel):
+    """Оценка ответа; `value: null` удаляет оценку вместе с комментарием."""
+
+    value: Literal["like", "dislike"] | None = None
+    comment: str | None = Field(default=None, max_length=1000)
+
+
 def sse_event(event: str, payload: dict) -> str:
     """Сериализовать одно SSE-событие с JSON-данными."""
     data = json.dumps(payload, ensure_ascii=False)
@@ -69,6 +84,44 @@ def _error_event(code: str, message: str, *, retryable: bool) -> str:
     )
 
 
+@router.put("/messages/{message_id}/rating")
+async def update_rating(
+    request: Request,
+    message_id: int,
+    payload: RatingUpdate,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(get_current_user)],
+    _csrf: Annotated[None, Depends(require_csrf)],
+) -> JSONResponse:
+    """Идемпотентно поставить, изменить или удалить оценку ответа."""
+    try:
+        rating = await RatingService(session).upsert(
+            user_id=user.id,
+            message_id=message_id,
+            value=payload.value,
+            comment=payload.comment,
+        )
+    except RatingNotFound:
+        return error_response(
+            request,
+            status_code=404,
+            code="not_found",
+            message="Сообщение не найдено",
+        )
+    except RatingCommentTooLong:
+        return error_response(
+            request,
+            status_code=422,
+            code="validation_error",
+            message="Комментарий длиннее 1000 символов",
+            details={"fields": {"comment": "Не более 1000 символов"}},
+        )
+    return JSONResponse(
+        content=rating_payload(rating)
+        or {"value": None, "comment": None, "updated_at": None}
+    )
+
+
 @router.post("/messages")
 async def create_message(
     request: Request,
@@ -78,6 +131,8 @@ async def create_message(
     ],
     registry: Annotated[StreamRegistry, Depends(get_registry)],
     scheduler: Annotated[LLMScheduler, Depends(get_scheduler)],
+    user: Annotated[User, Depends(get_current_user)],
+    _csrf: Annotated[None, Depends(require_csrf)],
 ) -> Response:
     """Создать вопрос и плейсхолдер ответа, затем вернуть SSE-поток."""
     from app.core.config import get_settings
@@ -99,7 +154,9 @@ async def create_message(
             handle = registry.start(payload.chat_id)
         async with factory() as session:
             service = ConversationService(session, settings)
-            turn = await service.create_turn(payload.text, payload.chat_id)
+            turn = await service.create_turn(
+                payload.text, payload.chat_id, user_id=user.id
+            )
         if handle is None:
             handle = registry.start(turn.chat.id)
         handle.message_id = turn.assistant_message.id
@@ -242,11 +299,15 @@ async def create_message(
                     service = ConversationService(session, settings)
                     await service.finish_message(
                         assistant_message_id,
+                        user_id=user.id,
                         content_md=final.content_md or None,
                         status=final.status,
                         sources=[asdict(source) for source in final.sources],
                         meta=asdict(final.meta),
                     )
+            except ChatNotFound:
+                # Чат удалён во время генерации — это не ошибка сохранения.
+                return
             except Exception:  # noqa: BLE001 — не теряем терминальное событие
                 logger.exception(
                     "chat_persist_failed",

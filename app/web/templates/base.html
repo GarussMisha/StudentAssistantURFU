@@ -4,13 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
+  {% if csrf_token %}<meta name="csrf-token" content="{{ csrf_token }}">{% endif %}
   <link rel="icon" href="data:,">
-  <title>URFU Agent — ассистент по проектной деятельности</title>
+  <title>{% block title %}URFU Agent — ассистент по проектной деятельности{% endblock %}</title>
   <link rel="stylesheet" href="/static/app.css">
 </head>
-<body data-timezone="{{ timezone }}">
+<body data-timezone="{{ timezone|default('Asia/Yekaterinburg') }}">
   {% block content %}{% endblock %}
   <div id="toast-container" class="toast-container" role="status" aria-live="polite" aria-atomic="false"></div>
-  <script src="/static/chat.js" defer></script>
+  {% block scripts %}{% endblock %}
 </body>
 </html>

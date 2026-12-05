@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block title %}Профиль — URFU Agent{% endblock %}
+{% block content %}
+<main class="profile-page">
+  <div class="profile-topbar">
+    <a class="brand" href="/" aria-label="URFU Agent, к чату">
+      <span class="brand-mark" aria-hidden="true">U</span>
+      <span class="brand-text">URFU <strong>Agent</strong></span>
+    </a>
+    <a class="secondary-button back-link" href="/">← К чату</a>
+  </div>
+
+  <section class="profile-card" aria-labelledby="profile-title">
+    <div class="profile-head">
+      <div class="avatar avatar-large" aria-hidden="true">{{ avatar }}</div>
+      <div>
+        <h1 id="profile-title">{{ email }}</h1>
+        <p class="profile-meta">Дата регистрации: {{ registered_at }}</p>
+      </div>
+    </div>
+    <dl class="profile-stats">
+      <div><dt>Чатов</dt><dd>{{ chats_count }}</dd></div>
+      <div><dt>Согласие</dt><dd>{{ consent_at }} (версия {{ consent_version }})</dd></div>
+    </dl>
+  </section>
+
+  <section class="profile-card" aria-labelledby="password-title">
+    <h2 id="password-title">Смена пароля</h2>
+    <form class="profile-form" id="password-form" autocomplete="off">
+      <label class="field" for="current-password">
+        <span class="field-label">Текущий пароль</span>
+        <input id="current-password" name="current_password" type="password" autocomplete="current-password" minlength="1" maxlength="128" required>
+        <span class="field-error" data-error-for="current_password" hidden></span>
+      </label>
+      <label class="field" for="new-password">
+        <span class="field-label">Новый пароль</span>
+        <input id="new-password" name="new_password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
+        <span class="field-hint">От 8 до 128 символов</span>
+        <span class="field-error" data-error-for="new_password" hidden></span>
+      </label>
+      <label class="field" for="new-password-confirm">
+        <span class="field-label">Повторите новый пароль</span>
+        <input id="new-password-confirm" name="new_password_confirm" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
+        <span class="field-error" data-error-for="new_password_confirm" hidden></span>
+      </label>
+      <button class="primary-button" type="submit">Изменить пароль</button>
+    </form>
+  </section>
+
+  <section class="profile-card danger-zone" aria-labelledby="history-title">
+    <h2 id="history-title">История чатов</h2>
+    <p class="profile-meta">Удаление убирает все ваши чаты, сообщения и оценки. Восстановить их нельзя.</p>
+    <button class="danger-button" type="button" data-open-modal="delete-history-modal">Удалить всю историю</button>
+  </section>
+
+  <section class="profile-card" aria-labelledby="logout-title">
+    <h2 id="logout-title">Выход</h2>
+    <form method="post" action="/auth/logout">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="secondary-button" type="submit">Выйти из аккаунта</button>
+    </form>
+  </section>
+</main>
+
+<div class="modal-backdrop" id="delete-history-modal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="delete-history-title" tabindex="-1">
+    <div class="modal-head">
+      <h2 id="delete-history-title">Удалить историю?</h2>
+      <button class="icon-button" type="button" data-close-modal aria-label="Закрыть">✕</button>
+    </div>
+    <div class="modal-body">
+      <p>Все чаты, сообщения и оценки будут удалены. Аккаунт и пароль сохранятся.</p>
+      <label class="checkbox-field" for="delete-confirm">
+        <input id="delete-confirm" type="checkbox">
+        <span>Я понимаю, что восстановить нельзя</span>
+      </label>
+    </div>
+    <div class="modal-foot">
+      <button class="secondary-button" type="button" data-close-modal>Отмена</button>
+      <button class="danger-button" type="button" id="delete-history-confirm" disabled>Удалить</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/profile.js" defer></script>{% endblock %}

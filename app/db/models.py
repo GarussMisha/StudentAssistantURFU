@@ -158,7 +158,7 @@ _MESSAGE_STATUSES_SQL = ", ".join(f"'{value}'" for value in MESSAGE_STATUSES)
 
 
 class User(Base):
-    """Пользователь сервиса; в M2 — только служебная запись."""
+    """Пользователь сервиса: email, Argon2id-хеш и согласие с обработкой ПДн."""
 
     __tablename__ = "users"
 
@@ -180,6 +180,54 @@ class User(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    sessions: Mapped[list[UserSession]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    ratings: Mapped[list[MessageRating]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class UserSession(Base):
+    """Серверная сессия: SHA-256 токена, CSRF и абсолютный срок.
+
+    Имя `UserSession`, а не `Session`, чтобы не путать с `AsyncSession` SQLAlchemy;
+    DDL — docs/research/03 §5.1.
+    """
+
+    __tablename__ = "sessions"
+    __table_args__ = (
+        Index("ix_sessions_user", "user_id"),
+        Index("ix_sessions_expires", "expires_at"),
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger, Identity(always=True), primary_key=True
+    )
+    user_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    token_hash: Mapped[bytes] = mapped_column(
+        LargeBinary, unique=True, nullable=False
+    )
+    csrf_token: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+
+    user: Mapped[User] = relationship(back_populates="sessions")
 
 
 class Chat(Base):
@@ -265,3 +313,56 @@ class Message(Base):
     )
 
     chat: Mapped[Chat] = relationship(back_populates="messages")
+    rating: Mapped[MessageRating | None] = relationship(
+        back_populates="message",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        uselist=False,
+    )
+
+
+RATING_VALUES = ("like", "dislike")
+
+_RATING_VALUES_SQL = ", ".join(f"'{value}'" for value in RATING_VALUES)
+
+
+class MessageRating(Base):
+    """Оценка ответа ассистента; одна на сообщение (`UNIQUE(message_id)`)."""
+
+    __tablename__ = "message_ratings"
+    __table_args__ = (
+        CheckConstraint(
+            f"value IN ({_RATING_VALUES_SQL})",
+            name="ck_message_ratings_value",
+        ),
+        Index("ix_ratings_user", "user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger, Identity(always=True), primary_key=True
+    )
+    message_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("messages.id", ondelete="CASCADE"),
+        unique=True,
+        nullable=False,
+    )
+    user_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    value: Mapped[str] = mapped_column(Text, nullable=False)
+    comment: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+    message: Mapped[Message] = relationship(back_populates="rating")
+    user: Mapped[User] = relationship(back_populates="ratings")

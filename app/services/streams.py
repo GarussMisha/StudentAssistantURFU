@@ -163,6 +163,10 @@ class StreamRegistry:
             handle.finished = True
             self._streams.pop(chat_id, None)
 
+    def detach(self, chat_id: int) -> None:
+        """Снять стрим с учёта, не трогая сам генератор (удаление чата)."""
+        self._streams.pop(chat_id, None)
+
     def clear(self) -> None:
         self._streams.clear()
 

@@ -73,8 +73,6 @@ class Settings(BaseSettings):
     SESSION_TTL_DAYS: int = 7
     CHAT_MAX_MESSAGES: int = 40
     APP_TIMEZONE: str = "Asia/Yekaterinburg"
-    # Владелец чатов до появления аутентификации (M3); запись создаёт миграция.
-    SERVICE_USER_EMAIL: str = "system@urfu.local"
 
     # ==== Служебное ====
     CONSENT_VERSION: str = "2026-11-25"

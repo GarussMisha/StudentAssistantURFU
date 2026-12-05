@@ -1,8 +1,8 @@
 """Чатовые API: список, лента и остановка генерации.
 
 Контракт — `openspec/specs/api-contracts`: keyset-пагинация, `before_seq`,
-идемпотентный stop и коды 404/422. До M3 запросы обслуживает служебный
-пользователь, поэтому сессии и CSRF здесь ещё не проверяются.
+идемпотентный stop и коды 404/422. Все запросы выполняются от имени владельца
+сессии; чужой чат даёт `404 not_found`.
 """
 
 from datetime import UTC, datetime
@@ -11,10 +11,12 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.deps import get_current_user, require_csrf
 from app.api.errors import error_response
-from app.db.models import Chat, Message
+from app.db.models import Chat, Message, MessageRating, User
 from app.db.session import get_session
 from app.services.conversations import ChatNotFound, ConversationService
+from app.services.ratings import RatingService, rating_payload
 from app.services.streams import StreamRegistry, get_registry
 from app.web.markdown import render_markdown
 
@@ -49,7 +51,9 @@ def chat_payload(chat: Chat) -> dict:
     }
 
 
-def message_payload(message: Message) -> dict:
+def message_payload(
+    message: Message, rating: MessageRating | None = None
+) -> dict:
     """Представление сообщения; HTML ответа санитайзится на сервере."""
     payload: dict = {
         "id": message.id,
@@ -58,7 +62,7 @@ def message_payload(message: Message) -> dict:
         "content_md": message.content_md,
         "status": message.status,
         "sources": message.sources or [],
-        "rating": None,
+        "rating": rating_payload(rating) if message.role == "assistant" else None,
         "created_at": _iso(message.created_at),
     }
     if message.role == "assistant" and message.content_md:
@@ -70,12 +74,15 @@ def message_payload(message: Message) -> dict:
 async def list_chats(
     request: Request,
     service: Annotated[ConversationService, Depends(get_service)],
+    user: Annotated[User, Depends(get_current_user)],
     limit: Annotated[int, Query(ge=1, le=50)] = 15,
     cursor: str | None = None,
 ) -> dict:
-    """Чаты служебного пользователя, самые свежие первыми."""
+    """Чаты владельца сессии, самые свежие первыми."""
     try:
-        chats, next_cursor = await service.list_chats(limit=limit, cursor=cursor)
+        chats, next_cursor = await service.list_chats(
+            user.id, limit=limit, cursor=cursor
+        )
     except ValueError:
         return error_response(
             request,
@@ -94,13 +101,14 @@ async def list_messages(
     request: Request,
     chat_id: int,
     service: Annotated[ConversationService, Depends(get_service)],
+    user: Annotated[User, Depends(get_current_user)],
     limit: Annotated[int, Query(ge=1, le=40)] = 20,
     before_seq: Annotated[int | None, Query(ge=1)] = None,
 ) -> dict:
-    """Лента сообщений по возрастанию `seq`."""
+    """Лента сообщений владельца по возрастанию `seq`."""
     try:
         page = await service.list_messages(
-            chat_id, limit=limit, before_seq=before_seq
+            chat_id, user.id, limit=limit, before_seq=before_seq
         )
     except ChatNotFound:
         return error_response(
@@ -109,8 +117,14 @@ async def list_messages(
             code="not_found",
             message="Чат не найден",
         )
+    ratings = await RatingService(service.session).by_message_ids(
+        [message.id for message in page.items]
+    )
     return {
-        "items": [message_payload(message) for message in page.items],
+        "items": [
+            message_payload(message, ratings.get(message.id))
+            for message in page.items
+        ],
         "has_more": page.has_more,
         "oldest_seq": page.oldest_seq,
     }
@@ -122,10 +136,12 @@ async def stop_generation(
     chat_id: int,
     service: Annotated[ConversationService, Depends(get_service)],
     registry: Annotated[StreamRegistry, Depends(get_registry)],
+    user: Annotated[User, Depends(get_current_user)],
+    _csrf: Annotated[None, Depends(require_csrf)],
 ) -> Response:
     """Остановить генерацию; повторный вызов и отсутствие стрима — тоже 204."""
     try:
-        await service.get_chat(chat_id)
+        await service.get_chat(chat_id, user.id)
     except ChatNotFound:
         return error_response(
             request,
@@ -140,6 +156,7 @@ async def stop_generation(
         if handle.message_id is not None:
             await service.finish_message(
                 handle.message_id,
+                user_id=user.id,
                 content_md=handle.partial_text,
                 status="stopped",
                 sources=[],

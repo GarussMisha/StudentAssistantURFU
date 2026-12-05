@@ -1,9 +1,12 @@
-"""`POST /api/ask`: контракт ответа, валидация, ошибки и доступ без сессии."""
+"""`POST /api/ask`: контракт ответа, валидация, ошибки и обязательная сессия."""
 
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 
 import pytest
 from app.api import ask as ask_module
+from app.api.deps import get_current_user, require_csrf
+from app.db.models import User
 from app.main import create_app
 from app.rag.answer import AnswerMeta, RagResult
 from app.rag.citations import Source
@@ -65,7 +68,17 @@ def _patch(monkeypatch, service):
 
 @pytest.fixture
 def client():
-    return TestClient(create_app())
+    app = create_app()
+    user = User(
+        id=1,
+        email="student@urfu.ru",
+        password_hash="hash",
+        consent_at=datetime.now(UTC),
+        consent_version="2026-11-25",
+    )
+    app.dependency_overrides[get_current_user] = lambda: user
+    app.dependency_overrides[require_csrf] = lambda: None
+    return TestClient(app)
 
 
 def test_answer_contract(monkeypatch, client):
@@ -165,13 +178,15 @@ def test_search_unavailable_returns_503(monkeypatch, client, error):
     assert response.json()["error"]["code"] == "service_unavailable"
 
 
-def test_endpoint_works_without_session_cookie(monkeypatch, client):
+def test_endpoint_requires_session(monkeypatch):
     _patch(monkeypatch, FakeService(_result()))
+    client = TestClient(create_app())
 
     response = client.post("/api/ask", json={"text": "вопрос"})
 
-    assert response.status_code == 200
-    assert "set-cookie" not in response.headers
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "unauthorized"
+    assert "location" not in response.headers
 
 
 def test_response_does_not_expose_secrets(monkeypatch, client):

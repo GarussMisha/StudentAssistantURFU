@@ -285,8 +285,7 @@ curl -s -X POST http://localhost:8000/api/ask \
 
 Настройки multi-turn в `.env`: `HISTORY_MESSAGES`, `HISTORY_MESSAGE_MAX_CHARS`,
 `REWRITE_ENABLED`, `REWRITE_TIMEOUT_SECONDS`, `REWRITE_MAX_CHARS`,
-`CONTEXT_TOKEN_BUDGET`, `CONTEXT_CHUNK_MAX_CHARS`, `RAG_DEADLINE_SECONDS`,
-`SERVICE_USER_EMAIL`.
+`CONTEXT_TOKEN_BUDGET`, `CONTEXT_CHUNK_MAX_CHARS`, `RAG_DEADLINE_SECONDS`.
 При истечении дедлайна ответ — `503 llm_unavailable`.
 
 ### Веб-чат и потоковые ответы (M2)
@@ -320,22 +319,54 @@ curl -s "http://localhost:8000/api/chats/1/messages?limit=40"
 curl -s -X POST "http://localhost:8000/api/chats/1/stop" -o /dev/null -w "%{http_code}\n"
 ```
 
+> С M3 все `/api/*` требуют cookie `sa_session` и (для изменяющих методов)
+> заголовок `X-CSRF-Token`; без сессии — `401 unauthorized`. Для ручных проверок
+> войдите через `/auth` в браузере.
+
 Остановка идемпотентна: уже полученный текст сохраняется со статусом `stopped`.
 `/api/messages` использует ту же RAG-логику, что `/api/ask`, но стримит grounded-
 и ungrounded-проходы; первые 32 символа буферизуются, чтобы не отправить клиенту
 служебный `INSUFFICIENT_CONTEXT`.
 
-В M2 все чаты принадлежат служебному пользователю `SERVICE_USER_EMAIL`
-(по умолчанию `system@urfu.local`): аутентификация и разделение истории появятся в
-M3, а демо-история M2 не переносится. Миграция `0002_chat_tables` создаёт таблицы
-`users`, `chats`, `messages` и служебную запись.
+С M3 все чаты принадлежат владельцу сессии; чужие объекты дают `404 not_found`.
+Служебный пользователь и демо-история M2 удаляются миграцией `0003_accounts_and_ratings`
+и не переносятся. `SERVICE_USER_EMAIL` из конфигурации удалён.
+
+### Аккаунты, профиль и оценки (M3)
+
+Аккаунт — единственный вход в продукт. Регистрация и вход — на `/auth`; профиль,
+смена пароля и удаление истории — на `/profile`. Пароли хранятся как Argon2id-хеш,
+сессии — в таблице `sessions` (в базе только SHA-256 токена, cookie `sa_session`
+HttpOnly, срок 7 дней). Все `/api/*` и страницы `/` и `/profile` требуют сессию:
+API без неё отвечает `401 unauthorized`, страницы перенаправляют на `/auth?next=…`.
+
+Изменяющие запросы защищены CSRF: токен приходит в `X-CSRF-Token` или hidden-поле,
+браузерный JS читает cookie `csrf_token`. Вход ограничен 5 неудачами за 15 минут по
+паре `email+IP` (`429 too_many_attempts` с `Retry-After`).
+
+Под ответами ассистента доступны «Лайк»/«Дизлайк» и комментарий
+(`PUT /api/messages/{id}/rating`, идемпотентный upsert). История чата грузится
+лениво: последние 2 сообщения, затем по 20 через `before_seq`.
+
+Ручной сброс пароля (администратор, вне веб-интерфейса):
+
+```bash
+uv run python scripts/reset_password.py --email user@urfu.ru
+```
+
+Скрипт печатает новый пароль один раз и отзывает все сессии. Коды: `0` — успех,
+`1` — пользователь не найден, `2` — ошибка конфигурации.
+
+> На HTTP-стенде без TLS выставьте `COOKIE_SECURE=false` в `.env`, иначе браузер
+> не вернёт cookie сессии. Миграция `0003` создаёт `sessions` и `message_ratings`.
 
 Коды возврата CLI: `0` — ответ получен (любой из трёх статусов), `1` — сбой LLM,
 эмбеддингов или индекса, `2` — ошибка конфигурации.
 
 > **Отладочный контракт.** `POST /api/ask` остаётся нестриминговым JSON-эндпоинтом
-> для CLI и eval. Основной пользовательский путь с M2 — `POST /api/messages` (SSE)
-> и веб-интерфейс `/`; авторизация появится в M3.
+> для CLI и eval. Основной пользовательский путь — `POST /api/messages` (SSE) и
+> веб-интерфейс `/`. С M3 оба API требуют cookie сессии и CSRF; `eval/run.py` и
+> `scripts/ask.py` вызывают `RagService` напрямую и аккаунтов не требуют.
 
 ### Обновление стенда
 

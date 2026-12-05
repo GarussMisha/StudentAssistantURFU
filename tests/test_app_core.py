@@ -128,7 +128,8 @@ def test_multiturn_settings_defaults():
 def test_chat_settings_defaults():
     settings = get_settings()
 
-    assert settings.SERVICE_USER_EMAIL == "system@urfu.local"
+    assert not hasattr(settings, "SERVICE_USER_EMAIL")
+    assert settings.SESSION_TTL_DAYS == 7
     assert settings.CHAT_MAX_MESSAGES == 40
     assert settings.APP_TIMEZONE == "Asia/Yekaterinburg"
 
