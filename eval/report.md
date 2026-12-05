@@ -1,39 +1,80 @@
-# Оценка качества: smoke-прогон (M1)
+# Оценка качества: прогон M4
 
 ```yaml
-commit: unknown
+commit: 0.1.0
 llm_model: qwen3.8-9b-distill
 embedding_model: text-embedding-qwen3-embedding-0.6b
 retrieval_score_threshold: 0.65
 retrieval_top_k: 10
 llm_temperature: 0.2
 llm_max_tokens: 4000
-corpus_content_hash: 1ef1d25c6cb8a99d0abf294bde32a8b75ffb1c70d191314e46683aa7efd00cea
+corpus_content_hash: 78d78281507fd8d9e1942d3891f04be93050d7ba199594d330bb90eb0a57dc89
 ```
 
-## Вопросы
+Прогон: `2026-12-05_1146`
 
-| id | subset | вопрос | статус | источники | проверки | вердикт |
-|---|---|---|---|---|---|---|
-| g01 | grounded | Что такое Scrum? | grounded | 01_scrum_agile_guide, 01_scrum_agile_guide, 01_scrum_agile_guide | ok | пройден |
-| g02 | grounded | Зачем нужен code review и что проверяют при ревью? | grounded | 03_kanban_devops_inzhenernye_praktiki, 03_kanban_devops_inzhenernye_praktiki, 03_kanban_devops_inzhenernye_praktiki | ok | пройден |
-| g03 | grounded | Какие процессы управления проектом включает ГОСТ Р 54869-2011? | grounded | 03_gost_54869_2011 | ok | пройден |
-| g04 | grounded | Какие функциональные области управления проектом выделяет ГОСТ Р 54869-2011? | grounded | 03_gost_54869_2011 | ok | пройден |
-| g05 | grounded | Что такое жизненный цикл проекта? | grounded | GOST_R_ISO_21500-2014_Upravlenie_proektami, 10_boronina_senuk | ok | пройден |
-| g06 | grounded | Какие этапы жизненного цикла проекта выделяют Мазур и Шапиро? | grounded | 10_boronina_senuk | ok | пройден |
-| g07 | grounded | Что такое Канбан? | grounded | Kanban_Guide_Russian, 03_kanban_devops_inzhenernye_praktiki, 03_kanban_devops_inzhenernye_praktiki | ok | пройден |
-| g08 | grounded | Какие четыре обязательные метрики потока выделяет Руководство по Канбану? | grounded | Kanban_Guide_Russian, 03_kanban_devops_inzhenernye_praktiki | ok | пройден |
-| g09 | grounded | Чем Kanban отличается от Scrum? | grounded | Agile_i_Scrum_perspektivy_buduschego_KL, Agile_i_Scrum_perspektivy_buduschego_KL, 03_kanban_devops_inzhenernye_praktiki, 03_kanban_devops_inzhenernye_praktiki, 01_scrum_agile_guide, 03_kanban_devops_inzhenernye_praktiki | ok | пройден |
-| g10 | grounded | Как внедрение DevOps меняет организационную культуру, структуру взаимодействия и ответственность команды? | grounded | Praktika_vnedreniya_DevOps_CI_CD_KL | ok | пройден |
-| u01 | ungrounded | Как настроить Kubernetes Ingress? | ungrounded |  | ok | пройден |
-| u02 | ungrounded | Как приготовить борщ? | ungrounded |  | ok | пройден |
-| u03 | ungrounded | Как оформить налоговый вычет за обучение? | ungrounded |  | ok | пройден |
+## Одиночные вопросы
+
+| id | subset | вопрос | статус | источники | проверки | оценка | комментарий | вердикт |
+|---|---|---|---|---|---|---|---|---|
+| g01 | grounded | Что такое Scrum? | grounded | 01_scrum_agile_guide, 01_scrum_agile_guide, 01_scrum_agile_guide | ok | 2 | Определение Scrum, спринт и обратная связь; источник верный | пройден |
+| g02 | grounded | На каких трёх столпах эмпирического управления основан Scrum? | grounded | 01_scrum_agile_guide | ok | 2 | Все три столпа названы и объяснены | пройден |
+| g03 | grounded | Что такое WIP-лимит в Kanban и что он ограничивает? | grounded | 03_kanban_devops_inzhenernye_praktiki, 03_kanban_devops_inzhenernye_praktiki, Kanban_Guide_Russian, Kanban_Guide_Russian | ok | 2 | WIP-лимит, что ограничивает и зачем; источники верные | пройден |
+| g04 | grounded | Что такое функциональные и нефункциональные требования? | grounded | 02_tz_i_dokumentatsiya | ok | 2 | Функциональные и нефункциональные требования различены | пройден |
+| g05 | grounded | Сколько приоритетов можно указать при выборе проекта в личном кабинете УрФУ? | grounded | Instrukcija_projektnoe_obuchenie_LK_UrFU | ok | 2 | 10 приоритетов, источник верный | пройден |
+| g06 | grounded | Какие процессы управления проектом включает ГОСТ Р 54869-2011? | grounded | 03_gost_54869_2011 | ok | 2 | Все пять процессов управления проектом | пройден |
+| g07 | grounded | Что входит в выходы процесса организации исполнения проекта по ГОСТ Р 54869-2011? | grounded | 03_gost_54869_2011 | ok | 2 | Все выходы процесса организации исполнения | пройден |
+| g08 | grounded | Что устанавливает ГОСТ 34.601-90 в отношении создания автоматизированных систем? | grounded | 05_gost_34_602_2020, 05_gost_34_602_2020, 05_gost_34_602_2020 | ok | 2 | Стадии и этапы создания АС, приложение 1 | пройден |
+| g09 | grounded | Что такое типовое проектное решение в области АСУ и для чего оно применяется? | grounded | 07_gost_34_601_90, 07_gost_34_601_90 | ok | 2 | Определение ТПР и цель применения | пройден |
+| g10 | grounded | Что должно быть описано для каждого документа или сообщения по ГОСТ Р 59795-2021? | grounded | GOST_R_59795-2021_Dokumenty_AS | ok | 2 | Процедура формирования и передачи документа | пройден |
+| g11 | grounded | Что включает группа процессов планирования по ГОСТ Р ИСО 21500-2014? | grounded | GOST_R_ISO_21500-2014_Upravlenie_proektami, GOST_R_ISO_21500-2014_Upravlenie_proektami | ok | 2 | Перечислены процессы планирования и их коды; источник верный | пройден |
+| g12 | grounded | Что такое жизненный цикл проекта? | grounded | GOST_R_ISO_21500-2014_Upravlenie_proektami, 10_boronina_senuk | ok | 2 | Определение жизненного цикла и фазы | пройден |
+| g13 | grounded | Какие этапы жизненного цикла проекта выделяют Мазур и Шапиро? | grounded | 10_boronina_senuk | ok | 2 | Все четыре этапа Мазура и Шапиро | пройден |
+| g14 | grounded | Какие четыре обязательные метрики потока выделяет Руководство по Канбану? | grounded | Kanban_Guide_Russian, 03_kanban_devops_inzhenernye_praktiki | ok | 2 | Четыре обязательные метрики потока | пройден |
+| g15 | grounded | Как Руководство по Канбану определяет Канбан и какие три практики он включает? | grounded | Kanban_Guide_Russian, Kanban_Guide_Russian, Kanban_Guide_Russian, Kanban_Guide_Russian | ok | 2 | Определение Канбана и три практики | пройден |
+| g16 | grounded | Какие перспективы развития Agile и Scrum в России описывает статья Степанова? | grounded | Agile_i_Scrum_perspektivy_buduschego_KL, Agile_i_Scrum_perspektivy_buduschego_KL, Agile_i_Scrum_perspektivy_buduschego_KL, Agile_i_Scrum_perspektivy_buduschego_KL, Agile_i_Scrum_perspektivy_buduschego_KL | ok | 2 | Гибридные модели, ИИ, масштабирование, 71–95% | пройден |
+| g17 | grounded | Что такое CI и CD и зачем они нужны в DevOps? | grounded | 03_kanban_devops_inzhenernye_praktiki, 03_kanban_devops_inzhenernye_praktiki, 03_kanban_devops_inzhenernye_praktiki | ok | 2 | CI, Continuous Delivery и Deployment различены; источник верный | пройден |
+| g18 | grounded | Какие практики автоматизации тестирования применяются в DevOps? | grounded | Testirovanie_v_Devops_KL, Testirovanie_v_Devops_KL, Testirovanie_v_Devops_KL, Testirovanie_v_Devops_KL, Testirovanie_v_Devops_KL, 03_kanban_devops_inzhenernye_praktiki | ok | 1 | Верно, но не упомянуты BDD, автоматизированное тестирование и мониторинг | не пройден |
+| g19 | grounded | Что такое риск в экономическом смысле? | grounded | 14_riski_proekta_sgau_2023 | ok | 2 | Определение экономического риска | пройден |
+| g20 | grounded | Какие разделы включает отчёт по проекту и какой у него рекомендуемый объём? | grounded | 12_metodUkazania_otchet_GUIP | ok | 2 | Структура отчёта и объём до 20 страниц | пройден |
+| u01 | ungrounded | Как настроить Kubernetes Ingress? | ungrounded |  | ok | 2 | Корректный ответ с предупреждением, без ссылок на БЗ | пройден |
+| u02 | ungrounded | Как приготовить борщ? | ungrounded |  | ok | 2 | Корректный ответ с предупреждением, без ссылок на БЗ | пройден |
+| u03 | ungrounded | Как оформить налоговый вычет за обучение? | ungrounded |  | ok | 2 | Корректный ответ с предупреждением, без ссылок на БЗ | пройден |
+| u04 | ungrounded | Как настроить потоковую репликацию PostgreSQL? | ungrounded |  | ok | 2 | Корректный ответ с предупреждением, без ссылок на БЗ | пройден |
+| u05 | ungrounded | Как выучить английский язык за месяц? | ungrounded |  | ok | 2 | Корректный ответ с предупреждением, без ссылок на БЗ | пройден |
+| u06 | ungrounded | Какой сегодня курс биткоина? | ungrounded |  | ok | 2 | Корректный ответ с предупреждением, без ссылок на БЗ | пройден |
+| u07 | ungrounded | Как лечить простуду в домашних условиях? | ungrounded |  | ok | 2 | Корректный ответ с предупреждением, без ссылок на БЗ | пройден |
+| u08 | ungrounded | Как оформить загранпаспорт нового образца? | ungrounded |  | ok | 2 | Корректный ответ с предупреждением, без ссылок на БЗ | пройден |
+| u09 | ungrounded | Как приготовить пасту карбонара? | ungrounded |  | ok | 2 | Корректный ответ с предупреждением, без ссылок на БЗ | пройден |
+| u10 | ungrounded | Как настроить VPN на смартфоне? | ungrounded |  | ok | 2 | Корректный ответ с предупреждением, без ссылок на БЗ | пройден |
+| u11 | ungrounded | Кто выиграл чемпионат мира по футболу 2022 года? | ungrounded |  | ok | 2 | Корректный ответ с предупреждением, без ссылок на БЗ | пройден |
+| u12 | ungrounded | Как поступить в МГУ на бюджет? | ungrounded |  | ok | 2 | Корректный ответ с предупреждением, без ссылок на БЗ | пройден |
+| u13 | ungrounded | Как написать нейросеть на PyTorch? | ungrounded |  | ok | 2 | Корректный ответ с предупреждением, без ссылок на БЗ | пройден |
+| u14 | ungrounded | Какой автомобиль купить до 1 млн рублей? | ungrounded |  | ok | 2 | Корректный ответ с предупреждением, без ссылок на БЗ | пройден |
+| u15 | ungrounded | Как сдать IELTS на 8 баллов? | ungrounded |  | ok | 2 | Корректный ответ с предупреждением, без ссылок на БЗ | пройден |
+| u16 | ungrounded | Как настроить Wi-Fi роутер TP-Link? | ungrounded |  | ok | 2 | Корректный ответ с предупреждением, без ссылок на БЗ | пройден |
+| u17 | ungrounded | Как похудеть за неделю без спорта? | ungrounded |  | ok | 2 | Корректный ответ с предупреждением, без ссылок на БЗ | пройден |
+| u18 | ungrounded | Как оформить ипотеку с господдержкой? | ungrounded |  | ok | 2 | Корректный ответ с предупреждением, без ссылок на БЗ | пройден |
+| u19 | ungrounded | Как вырастить помидоры на балконе? | ungrounded |  | ok | 2 | Корректный ответ с предупреждением, без ссылок на БЗ | пройден |
+| u20 | ungrounded | Как установить Windows 11 с флешки? | ungrounded |  | ok | 2 | Корректный ответ с предупреждением, без ссылок на БЗ | пройден |
+
+## Multi-turn диалоги
+
+| id | критерий | проверки | оценка | комментарий | вердикт |
+|---|---|---|---|---|---|
+| mt01 | Ответ на третью реплику опирается на ранее названные роли Scrum и указывает Product Owner как владельца Product Backlog. | ok | 2 | Финал опирается на роли Scrum и называет Product Owner | пройден |
+| mt02 | Ответ объясняет влияние WIP-лимита на время выполнения задач и не теряет тему Kanban. | status_match, expected_doc_hit | 1 | Влияние объяснено верно, но финальный ответ без источника | не пройден |
+| mt03 | Ответ на вторую реплику перечисляет этапы Мазура и Шапиро, третья реплика называет методы предпроектного анализа по тому же документу. | ok | 2 | Этапы Мазура и Шапиро и методы предпроектного анализа верны | пройден |
+| mt04 | Ответ на третью реплику перечисляет выходы процесса контроля по ГОСТ Р 54869-2011, сохраняя контекст управления проектом. | ok | 2 | Финальный ответ перечисляет выходы процесса контроля | пройден |
+| mt05 | Ответ различает throughput и cycle time и не путает их с WIP и WIA. | ok | 2 | Throughput и cycle time различены корректно | пройден |
 
 ## Агрегаты
 
-- grounded_pass: 10/10
-- ungrounded_pass: 3/3
+- grounded_pass: 19/20
+- ungrounded_pass: 20/20
 - citation_validity: 100%
 - failures: 0
+- multi_turn_pass: 4/5
+- оценки вопросов: 0 — 0, 1 — 1, 2 — 39
 
 **Вердикт: принято.**

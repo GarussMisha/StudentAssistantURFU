@@ -12,8 +12,9 @@ GROUNDED = "grounded"
 UNGROUNDED = "ungrounded"
 FAILED_STATUSES = frozenset({"error", "no_reply"})
 
-SMOKE_GROUNDED_MIN = 8
-SMOKE_UNGROUNDED_MIN = 2
+M4_GROUNDED_MIN = 19
+M4_UNGROUNDED_MIN = 16
+M4_MULTI_TURN_MIN = 4
 CITATION_VALIDITY_MIN = 1.0
 FAILURES_MAX = 0
 
@@ -101,22 +102,26 @@ def aggregate(records: Sequence[Mapping[str, Any]]) -> dict[str, float | int]:
     }
 
 
+def multi_turn_aggregate(records: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+    """Агрегат multi-turn: пройденные диалоги по автоматическим проверкам."""
+    return {
+        "multi_turn_total": len(records),
+        "multi_turn_pass": sum(1 for record in records if record.get("passed")),
+    }
+
+
 def threshold_failures(metrics: Mapping[str, Any]) -> list[str]:
-    """Список невыполненных smoke-порогов (пусто — приёмка пройдена)."""
+    """Список невыполненных порогов M4 (пусто — приёмка пройдена)."""
     failures: list[str] = []
-    grounded_required = min(SMOKE_GROUNDED_MIN, int(metrics["grounded_total"]))
-    ungrounded_required = min(
-        SMOKE_UNGROUNDED_MIN, int(metrics["ungrounded_total"])
-    )
-    if int(metrics["grounded_pass"]) < grounded_required:
+    if int(metrics["grounded_pass"]) < M4_GROUNDED_MIN:
         failures.append(
             f"grounded_pass {metrics['grounded_pass']}/{metrics['grounded_total']} "
-            f"< {grounded_required}"
+            f"< {M4_GROUNDED_MIN}"
         )
-    if int(metrics["ungrounded_pass"]) < ungrounded_required:
+    if int(metrics["ungrounded_pass"]) < M4_UNGROUNDED_MIN:
         failures.append(
             f"ungrounded_pass {metrics['ungrounded_pass']}/"
-            f"{metrics['ungrounded_total']} < {ungrounded_required}"
+            f"{metrics['ungrounded_total']} < {M4_UNGROUNDED_MIN}"
         )
     if float(metrics["citation_validity"]) < CITATION_VALIDITY_MIN:
         failures.append(
@@ -125,4 +130,9 @@ def threshold_failures(metrics: Mapping[str, Any]) -> list[str]:
         )
     if int(metrics["failures"]) > FAILURES_MAX:
         failures.append(f"failures {metrics['failures']} > {FAILURES_MAX}")
+    if int(metrics.get("multi_turn_pass", 0)) < M4_MULTI_TURN_MIN:
+        failures.append(
+            f"multi_turn_pass {metrics.get('multi_turn_pass', 0)}/"
+            f"{metrics.get('multi_turn_total', 0)} < {M4_MULTI_TURN_MIN}"
+        )
     return failures

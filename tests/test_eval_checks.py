@@ -1,4 +1,4 @@
-"""Формальные проверки smoke-прогона и пороги."""
+"""Формальные проверки прогона и пороги M4."""
 
 from eval import checks
 
@@ -25,6 +25,15 @@ def _record(subset="grounded", passed=True, status="grounded", citation=True, fa
             "no_failure": not failure,
         },
     }
+
+
+def _questions(grounded=20, ungrounded=20, failed_grounded=0):
+    records = [_record() for _ in range(grounded - failed_grounded)]
+    records += [_record(passed=False) for _ in range(failed_grounded)]
+    records += [
+        _record(subset="ungrounded", status="ungrounded") for _ in range(ungrounded)
+    ]
+    return records
 
 
 def test_sources_resolvable_requires_sequence_and_content():
@@ -76,35 +85,47 @@ def test_evaluate_and_pass():
 
 
 def test_aggregate_and_thresholds_pass():
-    records = [_record() for _ in range(8)]
-    records += [_record(passed=False) for _ in range(2)]
-    records += [_record(subset="ungrounded", status="ungrounded") for _ in range(3)]
+    metrics = checks.aggregate(_questions())
+    metrics.update(checks.multi_turn_aggregate([{"passed": True}] * 5))
 
-    metrics = checks.aggregate(records)
-
-    assert metrics["grounded_pass"] == 8
-    assert metrics["ungrounded_pass"] == 3
+    assert metrics["grounded_pass"] == 20
+    assert metrics["ungrounded_pass"] == 20
     assert metrics["citation_validity"] == 1.0
     assert metrics["failures"] == 0
+    assert metrics["multi_turn_pass"] == 5
     assert checks.threshold_failures(metrics) == []
 
 
 def test_thresholds_report_grounded_failure():
-    records = [_record() for _ in range(7)]
-    records += [_record(passed=False) for _ in range(3)]
-    records += [_record(subset="ungrounded", status="ungrounded") for _ in range(3)]
+    metrics = checks.aggregate(_questions(failed_grounded=2))
+    metrics.update(checks.multi_turn_aggregate([{"passed": True}] * 5))
 
-    failures = checks.threshold_failures(checks.aggregate(records))
+    failures = checks.threshold_failures(metrics)
 
-    assert any("grounded_pass" in failure for failure in failures)
+    assert any("grounded_pass 18/20" in failure for failure in failures)
+
+
+def test_thresholds_report_multi_turn_failure():
+    metrics = checks.aggregate(_questions())
+    metrics.update(
+        checks.multi_turn_aggregate(
+            [{"passed": True}] * 3 + [{"passed": False}] * 2
+        )
+    )
+
+    failures = checks.threshold_failures(metrics)
+
+    assert any("multi_turn_pass 3/5" in failure for failure in failures)
 
 
 def test_thresholds_report_citation_and_failures():
-    records = [_record(citation=False, failure=True) for _ in range(13)]
-
+    records = [_record(citation=False, failure=True) for _ in range(20)]
+    records += [_record(subset="ungrounded", status="ungrounded") for _ in range(20)]
     metrics = checks.aggregate(records)
+    metrics.update(checks.multi_turn_aggregate([{"passed": True}] * 5))
+
     failures = checks.threshold_failures(metrics)
 
-    assert metrics["citation_validity"] == 0.0
+    assert metrics["citation_validity"] < 1.0
     assert any("citation_validity" in failure for failure in failures)
     assert any("failures" in failure for failure in failures)

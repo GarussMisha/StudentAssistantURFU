@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Идемпотентный деплой на сервере: pull → build → миграции → up → healthcheck.
+# Секреты и адреса — в .env рядом с docker-compose.yml.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+VERSION="$(git rev-parse --short HEAD)"
+HEALTH_URL="${HEALTH_URL:-http://localhost:8000/health/live}"
+export APP_VERSION="$VERSION"
+
+echo "==> deploy $VERSION"
+git pull --ff-only
+APP_VERSION="$VERSION" docker compose build --build-arg "APP_VERSION=$VERSION" app
+# Миграции падают до up -d: старая версия продолжает работать.
+docker compose run --rm migrate
+docker compose up -d
+
+for _ in $(seq 1 30); do
+  if curl -fsS "$HEALTH_URL" >/dev/null; then
+    echo "==> deploy ok: $VERSION"
+    exit 0
+  fi
+  sleep 2
+done
+
+echo "healthcheck failed: $HEALTH_URL" >&2
+exit 1

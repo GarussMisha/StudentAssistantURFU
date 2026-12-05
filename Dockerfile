@@ -2,12 +2,15 @@
 # Индексация корпуса при старте не запускается (KB-20) — только uvicorn.
 FROM python:3.14-slim
 
+ARG APP_VERSION=dev
+
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     UV_COMPILE_BYTECODE=1 \
-    UV_LINK_MODE=copy
+    UV_LINK_MODE=copy \
+    APP_VERSION=${APP_VERSION}
 
 WORKDIR /app
 
@@ -17,6 +20,7 @@ RUN uv sync --frozen --no-dev --no-install-project
 
 COPY app ./app
 COPY scripts ./scripts
+COPY eval ./eval
 COPY alembic.ini ./
 COPY migrations ./migrations
 

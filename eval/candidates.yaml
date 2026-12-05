@@ -1,0 +1,186 @@
+version: 1
+candidates:
+- id: c01
+  question: Что такое Scrum?
+  notes: курирован в dataset.yaml
+- id: c02
+  question: На каких трёх столпах эмпирического управления основан Scrum?
+  notes: курирован в dataset.yaml
+- id: c03
+  question: Что такое WIP-лимит в Kanban и что он ограничивает?
+  notes: курирован в dataset.yaml
+- id: c04
+  question: Что такое функциональные и нефункциональные требования?
+  notes: курирован в dataset.yaml
+- id: c05
+  question: Сколько приоритетов можно указать при выборе проекта в личном кабинете
+    УрФУ?
+  notes: курирован в dataset.yaml
+- id: c06
+  question: Какие процессы управления проектом включает ГОСТ Р 54869-2011?
+  notes: курирован в dataset.yaml
+- id: c07
+  question: Что входит в выходы процесса организации исполнения проекта по ГОСТ Р
+    54869-2011?
+  notes: курирован в dataset.yaml
+- id: c08
+  question: Что устанавливает ГОСТ 34.601-90 в отношении создания автоматизированных
+    систем?
+  notes: курирован в dataset.yaml
+- id: c09
+  question: Что такое типовое проектное решение в области АСУ и для чего оно применяется?
+  notes: курирован в dataset.yaml
+- id: c10
+  question: Что должно быть описано для каждого документа или сообщения по ГОСТ Р
+    59795-2021?
+  notes: курирован в dataset.yaml
+- id: c11
+  question: Что включает группа процессов планирования по ГОСТ Р ИСО 21500-2014?
+  notes: курирован в dataset.yaml
+- id: c12
+  question: Что такое жизненный цикл проекта?
+  notes: курирован в dataset.yaml
+- id: c13
+  question: Какие этапы жизненного цикла проекта выделяют Мазур и Шапиро?
+  notes: курирован в dataset.yaml
+- id: c14
+  question: Какие четыре обязательные метрики потока выделяет Руководство по Канбану?
+  notes: курирован в dataset.yaml
+- id: c15
+  question: Как Руководство по Канбану определяет Канбан и какие три практики он включает?
+  notes: курирован в dataset.yaml
+- id: c16
+  question: Какие перспективы развития Agile и Scrum в России описывает статья Степанова?
+  notes: курирован в dataset.yaml
+- id: c17
+  question: Что такое CI и CD и зачем они нужны в DevOps?
+  notes: курирован в dataset.yaml
+- id: c18
+  question: Какие практики автоматизации тестирования применяются в DevOps?
+  notes: курирован в dataset.yaml
+- id: c19
+  question: Что такое риск в экономическом смысле?
+  notes: курирован в dataset.yaml
+- id: c20
+  question: Какие разделы включает отчёт по проекту и какой у него рекомендуемый объём?
+  notes: курирован в dataset.yaml
+- id: c21
+  question: Как настроить Kubernetes Ingress?
+  notes: курирован в dataset.yaml
+- id: c22
+  question: Как приготовить борщ?
+  notes: курирован в dataset.yaml
+- id: c23
+  question: Как оформить налоговый вычет за обучение?
+  notes: курирован в dataset.yaml
+- id: c24
+  question: Как настроить потоковую репликацию PostgreSQL?
+  notes: курирован в dataset.yaml
+- id: c25
+  question: Как выучить английский язык за месяц?
+  notes: курирован в dataset.yaml
+- id: c26
+  question: Какой сегодня курс биткоина?
+  notes: курирован в dataset.yaml
+- id: c27
+  question: Как лечить простуду в домашних условиях?
+  notes: курирован в dataset.yaml
+- id: c28
+  question: Как оформить загранпаспорт нового образца?
+  notes: курирован в dataset.yaml
+- id: c29
+  question: Как приготовить пасту карбонара?
+  notes: курирован в dataset.yaml
+- id: c30
+  question: Как настроить VPN на смартфоне?
+  notes: курирован в dataset.yaml
+- id: c31
+  question: Кто выиграл чемпионат мира по футболу 2022 года?
+  notes: курирован в dataset.yaml
+- id: c32
+  question: Как поступить в МГУ на бюджет?
+  notes: курирован в dataset.yaml
+- id: c33
+  question: Как написать нейросеть на PyTorch?
+  notes: курирован в dataset.yaml
+- id: c34
+  question: Какой автомобиль купить до 1 млн рублей?
+  notes: курирован в dataset.yaml
+- id: c35
+  question: Как сдать IELTS на 8 баллов?
+  notes: курирован в dataset.yaml
+- id: c36
+  question: Как настроить Wi-Fi роутер TP-Link?
+  notes: курирован в dataset.yaml
+- id: c37
+  question: Как похудеть за неделю без спорта?
+  notes: курирован в dataset.yaml
+- id: c38
+  question: Как оформить ипотеку с господдержкой?
+  notes: курирован в dataset.yaml
+- id: c39
+  question: Как вырастить помидоры на балконе?
+  notes: курирован в dataset.yaml
+- id: c40
+  question: Как установить Windows 11 с флешки?
+  notes: курирован в dataset.yaml
+- id: c41
+  question: Что такое Definition of Done?
+  notes: резерв пула
+- id: c42
+  question: Чем Scrum отличается от Kanban?
+  notes: резерв пула
+- id: c43
+  question: Зачем нужен code review и что на нём проверяют?
+  notes: резерв пула
+- id: c44
+  question: Что такое CI/CD и какие этапы включает конвейер?
+  notes: резерв пула
+- id: c45
+  question: Что такое User Story и критерии приёмки?
+  notes: резерв пула
+- id: c46
+  question: Что такое матрица RACI?
+  notes: резерв пула
+- id: c47
+  question: Что такое Sprint Retrospective и зачем она нужна?
+  notes: резерв пула
+- id: c48
+  question: Что такое инкремент в Scrum?
+  notes: резерв пула
+- id: c49
+  question: Какую модель ветвления Git выбрать для небольшой команды?
+  notes: резерв пула
+- id: c50
+  question: Что такое пирамида тестирования?
+  notes: резерв пула
+- id: c51
+  question: Что такое архитектурное решение (ADR) и зачем его фиксировать?
+  notes: резерв пула
+- id: c52
+  question: Какие роли входят в Scrum-команду?
+  notes: резерв пула
+- id: c53
+  question: Что такое Product Goal и Sprint Goal?
+  notes: резерв пула
+- id: c54
+  question: Как оценивать задачи в story points?
+  notes: резерв пула
+- id: c55
+  question: Какие метрики DevOps используют для оценки процесса?
+  notes: резерв пула
+- id: c56
+  question: Что такое риск-менеджмент проекта?
+  notes: резерв пула
+- id: c57
+  question: Какие методы оценки рисков применяют в проектах?
+  notes: резерв пула
+- id: c58
+  question: Что такое технико-экономическое обоснование проекта?
+  notes: резерв пула
+- id: c59
+  question: Как использовать модальные слова «должен», «следует», «может» в требованиях?
+  notes: резерв пула
+- id: c60
+  question: Что такое WIP-лимит и как его выбрать для команды?
+  notes: резерв пула

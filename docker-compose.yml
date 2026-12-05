@@ -1,6 +1,7 @@
 services:
   postgres:
     image: postgres:16
+    restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -13,6 +14,7 @@ services:
 
   qdrant:
     image: qdrant/qdrant:latest
+    restart: unless-stopped
     volumes: [qdrant_data:/qdrant/storage]
     healthcheck:
       test: ["CMD-SHELL", "bash -c ':> /dev/tcp/127.0.0.1/6333' || exit 1"]
@@ -28,10 +30,14 @@ services:
 
   app:
     build: .
+    restart: unless-stopped
     env_file: .env
     ports: ["8000:8000"]
     # Корпус БЗ: bind-mount, иначе файлы хоста не видны в контейнере (F-06)
-    volumes: ["./data/kb:/data/kb"]
+    # eval — чтобы прогон и отчёт писались в каталог хоста
+    volumes:
+      - ./data/kb:/data/kb
+      - ./eval:/app/eval
     extra_hosts: ["host.docker.internal:host-gateway"]   # LM Studio с хоста
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=3)"]

@@ -115,7 +115,7 @@ openspec validate "<имя-изменения>" --strict
 | **M4** | Датасет 20 + 20 и 5 multi-turn, eval-отчёт, деплой (домашний сервер, HTTP по IP) |
 | **M5** | Админка, повторная индексация, полировка |
 
-Актуальный статус реализации (чекбоксы по задачам) — в `tasks.md` активного изменения в каталоге `openspec/changes/`. M0 (индексация, ответы с цитатами), M1 (smoke-eval) и multi-turn RAG закрыты; активное изменение — `add-web-chat` (чаты, SSE, веб-интерфейс).
+Актуальный статус реализации (чекбоксы по задачам) — в `tasks.md` активного изменения в каталоге `openspec/changes/`. M0–M3 (индексация, ответы с цитатами, multi-turn, веб-чат, аккаунты) закрыты; активное изменение — `add-full-eval-and-deploy` (полный eval 20 + 20 + 5 и деплой стенда). Корпус — 16 документов: осознанное отклонение от целевых 20–40 зафиксировано в proposal.
 
 ## Структура проекта
 
@@ -370,11 +370,18 @@ uv run python scripts/reset_password.py --email user@urfu.ru
 
 ### Обновление стенда
 
+`scripts/deploy.sh` идемпотентен и запускается на сервере:
+
 ```bash
-./scripts/deploy.sh    # git pull → build → миграции → up -d → healthcheck
+./scripts/deploy.sh    # git pull → build с тегом коммита → миграции → up -d → healthcheck
 ```
 
-Откат — `git checkout <тег>` и повторный запуск скрипта.
+Скрипт останавливается до `up -d`, если миграция упала (старая версия продолжает
+работать), и возвращает код 1, если `/health/live` не ответил за 60 секунд.
+Тег коммита попадает в `APP_VERSION` и виден в `/health`. Откат —
+`git checkout <тег>` и повторный запуск скрипта. Индексация и eval в деплой не
+входят: `ingest.py`, `eval/run.py`, `eval/report.py` запускаются отдельно.
+Caddy-профиль `prod` при HTTP-доступе по IP не запускается.
 
 ### Локальная разработка (без Docker)
 
@@ -408,33 +415,42 @@ uv run uvicorn app.main:app --reload     # запуск приложения
 
 Качество ответов — first-class артефакт проекта (capability `quality-evaluation`).
 
-### Smoke-прогон M1
+### Прогон и приёмка M4
 
-Корпус M1 — 10 документов с покрытием всех `material_type`; датасет
-`eval/dataset.yaml` — 10 grounded и 3 ungrounded вопроса. Прогон идёт in-process,
-без HTTP и SSE:
+Корпус — 16 документов манифеста (осознанное отклонение от целевых 20–40);
+датасет `eval/dataset.yaml` — 20 grounded и 20 ungrounded вопросов,
+`eval/multi_turn.yaml` — 5 диалогов по 3 реплики. Прогон идёт in-process внутри
+контейнера `app` (порты PostgreSQL и Qdrant наружу не публикуются):
 
 ```bash
-uv run python eval/run.py
-uv run python eval/run.py --only g01,u01
-uv run python eval/run.py --dataset eval/dataset.yaml
+docker compose exec app python eval/run.py
+docker compose exec app python eval/run.py --only g01,u01
+docker compose exec app python eval/run.py --repeat 2
+docker compose exec app python eval/run.py --http http://<ip>:8000
 ```
 
-Проверяются формальные признаки: совпадение статуса с ожидаемым режимом,
-разрешимость цитат, попадание в `expected_documents`, отсутствие ссылок у
-ungrounded-ответа и сбоев. Пороги smoke: grounded ≥ 8/10, ungrounded ≥ 2/3,
-валидность цитирования 100%, сбоев 0; коды возврата 0/1/2.
+`--http` — smoke 5 вопросов против развёрнутого сервиса: логин через
+`/auth/login` по `EVAL_HTTP_EMAIL`/`EVAL_HTTP_PASSWORD`, SSE через
+`POST /api/messages`; в пороги не входит. `--repeat N` сохраняет несколько
+прогонов, основной — первый.
 
-Артефакты: `eval/runs/<ts>/answers.json` и `worksheet.md` (вне git) плюс
-`eval/report.md` (в git). При изменении корпуса пересчитайте
-`corpus_content_hash` и обновите датасет.
+`run.py` только собирает данные: `eval/runs/<ts>/answers.json`,
+`multi_turn.json`, `worksheet.md` (вне git) и формальные проверки статуса,
+цитат, `expected_documents`, ссылок у ungrounded и сбоев. Шкала ручной оценки:
+2 — ответ верен, все ключевые факты есть и источник подтверждает; 1 — частично
+верно или не тот источник; 0 — неверно или выдумано. Пороги считает
+`eval/report.py` по оценкам:
 
-### Полная приёмка (M4)
+```bash
+# заполните eval/runs/<ts>/scores.yaml по шкале 0/1/2
+docker compose exec app python eval/report.py --run <ts>
+```
 
-- **Датасет:** 20 вопросов, ответ на которые есть в корпусе (grounded), 20 вопросов вне корпуса (ungrounded) и 5 multi-turn диалогов по 3 реплики.
-- **Шкала:** ручная оценка 0 / 1 / 2 с комментарием (2 — верно и источник подтверждает; 1 — частично или не тот источник; 0 — неверно/выдумано).
-- **Пороги приёмки:** ≥ 19/20 grounded, ≥ 16/20 ungrounded, 100% валидность цитирования, 0 сбоев, ≥ 4/5 multi-turn.
-- **Отчёт:** `eval/report.md` (дата, конфигурация, метрики, таблица по каждому вопросу) и сохранённые прогоны в `eval/runs/`.
+`report.py` пишет `eval/report.md` (в git) и `eval/runs/<ts>/report.json`,
+возвращает 0 — пороги выполнены, 1 — не выполнены, 2 — неполные оценки или
+некорректный вход. Пороги приёмки: ≥ 19/20 grounded, ≥ 16/20 ungrounded,
+100% валидность цитирования, 0 сбоев, ≥ 4/5 multi-turn. При изменении корпуса
+пересчитайте `corpus_content_hash` и обновите датасет.
 
 ## Критерии приёмки
 

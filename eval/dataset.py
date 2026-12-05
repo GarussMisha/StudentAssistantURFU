@@ -1,13 +1,16 @@
-"""Загрузка и валидация `eval/dataset.yaml`.
+"""Загрузка и валидация `eval/dataset.yaml` и `eval/candidates.yaml`.
 
-Контракт — `docs/research/08-quality-evaluation.md` FR-1: датасет привязан к
+Контракт — `docs/research/08-quality-evaluation.md` FR-1: полный датасет
+содержит 20 grounded и 20 ungrounded вопросов, привязан к
 `corpus_content_hash`, grounded-вопросы покрывают каждый `material_type`
-минимум двумя вопросами, `expected_documents` существуют со статусом `indexed`.
+минимум двумя вопросами и не менее 60% документов корпуса, `expected_documents`
+существуют со статусом `indexed`.
 """
 
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from math import ceil
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +19,14 @@ import yaml
 GROUNDED = "grounded"
 UNGROUNDED = "ungrounded"
 SUBSETS = frozenset({GROUNDED, UNGROUNDED})
+
+GROUNDED_TOTAL = 20
+UNGROUNDED_TOTAL = 20
+DOCUMENT_COVERAGE_MIN = 0.6
+CANDIDATES_MIN = 60
+
+CANDIDATE_KEYS = frozenset({"version", "candidates"})
+CANDIDATE_ITEM_KEYS = frozenset({"id", "question", "notes"})
 
 DATASET_KEYS = frozenset({"version", "corpus_content_hash", "questions"})
 QUESTION_KEYS = frozenset(
@@ -119,6 +130,7 @@ def load_dataset(
         questions.append(question)
 
     _check_documents(questions, indexed)
+    _check_counts(questions)
     _check_coverage(questions, indexed)
     return Dataset(
         version=version,
@@ -188,15 +200,31 @@ def _check_documents(
                 )
 
 
+def _check_counts(questions: Sequence[Question]) -> None:
+    """Полный датасет: ровно 20 grounded и 20 ungrounded."""
+    grounded = sum(1 for question in questions if question.subset == GROUNDED)
+    ungrounded = sum(1 for question in questions if question.subset == UNGROUNDED)
+    if grounded != GROUNDED_TOTAL:
+        raise DatasetError(
+            f"нужно {GROUNDED_TOTAL} grounded-вопросов, найдено {grounded}"
+        )
+    if ungrounded != UNGROUNDED_TOTAL:
+        raise DatasetError(
+            f"нужно {UNGROUNDED_TOTAL} ungrounded-вопросов, найдено {ungrounded}"
+        )
+
+
 def _check_coverage(
     questions: Sequence[Question], indexed: Mapping[str, str]
 ) -> None:
     counts: Counter[str] = Counter()
+    covered: set[str] = set()
     for question in questions:
         if question.subset != GROUNDED:
             continue
         types = {indexed[document] for document in question.expected_documents}
         counts.update(types)
+        covered.update(question.expected_documents)
 
     for material_type in set(indexed.values()):
         if counts[material_type] < 2:
@@ -204,3 +232,74 @@ def _check_coverage(
                 f"недостаточное покрытие material_type {material_type}: "
                 f"нужно минимум 2 grounded-вопроса"
             )
+
+    required = ceil(len(indexed) * DOCUMENT_COVERAGE_MIN)
+    if len(covered) < required:
+        raise DatasetError(
+            f"недостаточное покрытие документов: {len(covered)} из {len(indexed)} "
+            f"({len(covered) / len(indexed):.0%}), нужно минимум {required} "
+            f"({DOCUMENT_COVERAGE_MIN:.0%})"
+        )
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """Один вопрос-кандидат из пула курирования."""
+
+    id: str
+    question: str
+    notes: str = ""
+
+
+def load_candidates(
+    path: Path, *, minimum: int = CANDIDATES_MIN
+) -> tuple[Candidate, ...]:
+    """Прочитать пул кандидатов и проверить схему, количество и уникальность."""
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise DatasetError(f"не удалось прочитать пул кандидатов: {path}") from exc
+    except yaml.YAMLError as exc:
+        raise DatasetError(f"некорректный YAML пула кандидатов: {exc}") from exc
+
+    if not isinstance(raw, dict):
+        raise DatasetError("пул кандидатов должен быть YAML-объектом")
+    extra = set(raw) - CANDIDATE_KEYS
+    if extra:
+        raise DatasetError(f"лишние ключи пула: {', '.join(sorted(extra))}")
+    if raw.get("version") != 1:
+        raise DatasetError("версия пула кандидатов должна быть 1")
+
+    items = raw.get("candidates")
+    if not isinstance(items, list) or not items:
+        raise DatasetError("список candidates пуст")
+
+    candidates: list[Candidate] = []
+    seen: set[str] = set()
+    for item in items:
+        if not isinstance(item, dict):
+            raise DatasetError("кандидат должен быть YAML-объектом")
+        extra = set(item) - CANDIDATE_ITEM_KEYS
+        if extra:
+            raise DatasetError(f"лишние ключи кандидата: {', '.join(sorted(extra))}")
+        candidate_id = item.get("id")
+        if not isinstance(candidate_id, str) or not candidate_id.strip():
+            raise DatasetError("у кандидата пустой id")
+        if candidate_id in seen:
+            raise DatasetError(f"дубликат id кандидата: {candidate_id}")
+        seen.add(candidate_id)
+        question = item.get("question")
+        if not isinstance(question, str) or not question.strip():
+            raise DatasetError(f"{candidate_id}: пустой текст вопроса")
+        notes = item.get("notes", "")
+        if not isinstance(notes, str):
+            raise DatasetError(f"{candidate_id}: notes должен быть строкой")
+        candidates.append(
+            Candidate(id=candidate_id, question=question.strip(), notes=notes)
+        )
+
+    if len(candidates) < minimum:
+        raise DatasetError(
+            f"в пуле {len(candidates)} кандидатов, нужно минимум {minimum}"
+        )
+    return tuple(candidates)
