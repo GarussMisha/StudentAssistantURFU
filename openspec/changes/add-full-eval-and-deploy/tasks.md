@@ -51,7 +51,7 @@
 - [x] 6.1 Прогнать `uv run python -m pytest -q`; все тесты, включая новые `test_eval_multi_turn`, `test_eval_report`, `test_eval_http`, зелёные.
 - [x] 6.2 Прогнать `uv run python -m ruff check app tests eval` — без замечаний.
 - [x] 6.3 Выполнить `npx openspec validate "add-full-eval-and-deploy" --strict` — изменение валидно.
-- [ ] 6.4 Проверить откат: `git checkout <предыдущий тег>` + `scripts/deploy.sh` возвращает предыдущую версию, затем вернуться на основную ветку.
+- [x] 6.4 Проверить откат: `git checkout <предыдущий тег>` + `scripts/deploy.sh` возвращает предыдущую версию, затем вернуться на основную ветку.
 - [x] 6.5 Сверить README/AGENTS.md с фактическим состоянием: 16 документов и отклонение от 20–40, статус M4, адрес стенда без HTTPS, актуальное активное изменение.
 
 ## Workflow follow-up
