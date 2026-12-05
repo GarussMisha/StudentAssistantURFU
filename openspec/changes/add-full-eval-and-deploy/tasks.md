@@ -42,9 +42,9 @@
 - [x] 5.3 Создать `deploy/Caddyfile` (минимальный `reverse_proxy app:8000`) и проверить `docker compose --profile prod config`; при приёмке профиль не запускать.
 - [x] 5.4 Создать `scripts/deploy.sh`: `git pull --ff-only` → build с тегом коммита → `migrate` → `up -d` → ожидание `/health/live` 60 с, коды 0/1; проверить локально повторный запуск (идемпотентность) и сценарий «миграция упала» (остановка до `up -d`).
 - [x] 5.5 Обновить `.env.example` и README: `APP_VERSION`, `COOKIE_SECURE=false` для HTTP, `DEBUG=false`, адреса LAN-моделей, `EVAL_HTTP_EMAIL`/`EVAL_HTTP_PASSWORD` как заглушки, команды деплоя и отката; проверить, что `.env` остаётся в `.gitignore`.
-- [ ] 5.6 Задеплоить на домашний сервер: `.env` с правами 600, `scripts/deploy.sh`, проверить `http://<ip>:8000`, `/health` (`db`, `qdrant`, `llm`, `embedding`, `kb`), вход и чат.
-- [ ] 5.7 Проверить эксплуатационные сценарии: перезагрузка сервера поднимает контейнеры; при выключенной LLM `/health` показывает `llm: down`, история доступна; `docker compose ps` не публикует `postgres`/`qdrant`.
-- [ ] 5.8 Выполнить `eval/run.py --http http://<ip>:8000` с eval-учёткой; убедиться, что SSE-ответы приходят и сбоев транспорта нет, а `eval/report.md` не изменяется.
+- [x] 5.6 Задеплоить на домашний сервер: `.env` с правами 600, `scripts/deploy.sh`, проверить `http://<ip>:8000`, `/health` (`db`, `qdrant`, `llm`, `embedding`, `kb`), вход и чат.
+- [x] 5.7 Проверить эксплуатационные сценарии: перезагрузка сервера поднимает контейнеры; при выключенной LLM `/health` показывает `llm: down`, история доступна; `docker compose ps` не публикует `postgres`/`qdrant`.
+- [x] 5.8 Выполнить `eval/run.py --http http://<ip>:8000` с eval-учёткой; убедиться, что SSE-ответы приходят и сбоев транспорта нет, а `eval/report.md` не изменяется.
 
 ## 6. Интеграционные проверки
 

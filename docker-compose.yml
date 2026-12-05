@@ -32,6 +32,8 @@ services:
     build: .
     restart: unless-stopped
     env_file: .env
+    environment:
+      APP_VERSION: ${APP_VERSION:-0.1.0}
     ports: ["8000:8000"]
     # Корпус БЗ: bind-mount, иначе файлы хоста не видны в контейнере (F-06)
     # eval — чтобы прогон и отчёт писались в каталог хоста

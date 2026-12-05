@@ -10,7 +10,11 @@ HEALTH_URL="${HEALTH_URL:-http://localhost:8000/health/live}"
 export APP_VERSION="$VERSION"
 
 echo "==> deploy $VERSION"
-git pull --ff-only
+if git symbolic-ref -q HEAD >/dev/null; then
+  git pull --ff-only
+else
+  echo "detached HEAD: git pull skipped (rollback by tag)"
+fi
 APP_VERSION="$VERSION" docker compose build --build-arg "APP_VERSION=$VERSION" app
 # Миграции падают до up -d: старая версия продолжает работать.
 docker compose run --rm migrate
