@@ -14,9 +14,28 @@ from app.core.config import get_settings
 
 DEFAULT_COLLECTION = "kb_chunks"
 
+# Лимит тела запроса Qdrant по умолчанию — 32 MB; точка с вектором 1024 измерения
+# занимает ~25 KB JSON, поэтому батчи режем с запасом до 8 MB (крупные документы
+# иначе не проходят: например, 1500+ чанков одним upsert дают >32 MB).
+MAX_UPSERT_BATCH_BYTES = 8 * 1024 * 1024
+_FLOAT_JSON_BYTES = 24  # худший случай длины float в JSON (repr + разделитель)
+
 
 class DimensionMismatchError(Exception):
     """Размерность вектора не совпадает с существующей коллекцией (код 2)."""
+
+
+def _point_bytes(point: qmodels.PointStruct) -> int:
+    """Оценка размера точки в JSON: вектор (~24 байта на float) + payload + id."""
+    vector = point.vector
+    if isinstance(vector, dict):
+        floats = sum(len(values) for values in vector.values() if isinstance(values, Sequence))
+    elif isinstance(vector, Sequence):
+        floats = len(vector)
+    else:
+        floats = 0
+    payload_bytes = sum(len(str(value)) for value in (point.payload or {}).values())
+    return _FLOAT_JSON_BYTES * floats + payload_bytes + len(str(point.id)) + 64
 
 
 class QdrantIndex:
@@ -82,10 +101,21 @@ class QdrantIndex:
             await self.client.delete_collection(self.collection)
 
     async def upsert(self, points: Iterable[qmodels.PointStruct]) -> None:
-        batch = list(points)
-        if not batch:
-            return
-        await self.client.upsert(collection_name=self.collection, points=batch, wait=True)
+        """Upsert батчами по оценке размера JSON (лимит Qdrant — 32 MB на запрос)."""
+        batch: list[qmodels.PointStruct] = []
+        batch_bytes = 0
+        for point in points:
+            size = _point_bytes(point)
+            if batch and batch_bytes + size > MAX_UPSERT_BATCH_BYTES:
+                await self._upsert_batch(batch)
+                batch, batch_bytes = [], 0
+            batch.append(point)
+            batch_bytes += size
+        if batch:
+            await self._upsert_batch(batch)
+
+    async def _upsert_batch(self, batch: Sequence[qmodels.PointStruct]) -> None:
+        await self.client.upsert(collection_name=self.collection, points=list(batch), wait=True)
 
     async def delete_doc(self, doc_key: str) -> None:
         if not await self.client.collection_exists(self.collection):
