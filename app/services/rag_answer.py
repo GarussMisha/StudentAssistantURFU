@@ -23,9 +23,7 @@ async def build_rag_service(settings: Settings | None = None) -> AsyncIterator[R
     index = QdrantIndex(url=settings.QDRANT_URL, collection=settings.QDRANT_COLLECTION)
     try:
         yield RagService(
-            retrieval=RetrievalService(
-                embedder=embedder, index=index, settings=settings
-            ),
+            retrieval=RetrievalService(embedder=embedder, index=index, settings=settings),
             llm=LangChainLLM(settings),
             settings=settings,
         )

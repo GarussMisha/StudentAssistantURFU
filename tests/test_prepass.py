@@ -10,9 +10,7 @@ def _manifest(*files: str):
     return parse_manifest(
         {
             "version": 1,
-            "documents": [
-                {"file": file_name, "material_type": "book"} for file_name in files
-            ],
+            "documents": [{"file": file_name, "material_type": "book"} for file_name in files],
         }
     )
 

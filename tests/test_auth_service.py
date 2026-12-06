@@ -115,13 +115,9 @@ async def test_login_failure_is_generic_and_counts_attempts(db_factory):
         )
 
         with pytest.raises(InvalidCredentials):
-            await service.login(
-                email="student@urfu.ru", password="неверный", ip="1.1.1.1"
-            )
+            await service.login(email="student@urfu.ru", password="неверный", ip="1.1.1.1")
         with pytest.raises(InvalidCredentials):
-            await service.login(
-                email="nobody@urfu.ru", password="неверный", ip="1.1.1.1"
-            )
+            await service.login(email="nobody@urfu.ru", password="неверный", ip="1.1.1.1")
 
         assert throttle.retry_after("student@urfu.ru", "1.1.1.1") is None
         assert throttle.retry_after("nobody@urfu.ru", "1.1.1.1") is None
@@ -147,9 +143,7 @@ async def test_login_blocks_after_five_failures(db_factory):
                 )
 
         with pytest.raises(TooManyAttempts) as error:
-            await service.login(
-                email="student@urfu.ru", password="пароль123", ip="2.2.2.2"
-            )
+            await service.login(email="student@urfu.ru", password="пароль123", ip="2.2.2.2")
         assert error.value.retry_after > 0
 
 
@@ -188,9 +182,7 @@ async def test_change_password_revokes_other_sessions_and_rotates_csrf(
                 password="старый123",
                 ip="3.3.3.3",
             )
-        await service.login(
-            email="student@urfu.ru", password="новый1234", ip="3.3.3.3"
-        )
+        await service.login(email="student@urfu.ru", password="новый1234", ip="3.3.3.3")
 
 
 async def test_change_password_errors(db_factory):

@@ -1,4 +1,4 @@
-﻿"""Веб-вход и регистрация: `GET /auth`, `POST /auth/register|login|logout`.
+"""Веб-вход и регистрация: `GET /auth`, `POST /auth/register|login|logout`.
 
 Контракт — docs/research/01 FR-1 и docs/research/07 FR-1…FR-5: гость видит две
 вкладки, ошибки полей приходят в тот же HTML, вход создаёт новую сессию и cookie,
@@ -35,9 +35,7 @@ from app.web.templating import templates
 router = APIRouter(tags=["auth"])
 
 
-def _auth_context(
-    request: Request, *, active_tab: str, **extra: object
-) -> dict:
+def _auth_context(request: Request, *, active_tab: str, **extra: object) -> dict:
     settings = get_settings()
     context: dict = {
         "request": request,
@@ -90,9 +88,7 @@ async def auth_page(
     if user is not None:
         return RedirectResponse(url="/", status_code=303)
     tab = request.query_params.get("tab", "login")
-    return _render_auth(
-        request, active_tab="register" if tab == "register" else "login"
-    )
+    return _render_auth(request, active_tab="register" if tab == "register" else "login")
 
 
 @router.post("/auth/register")
@@ -144,9 +140,7 @@ async def login(
     service = AuthService(session, settings, get_login_throttle())
     ip = request.client.host if request.client else "unknown"
     try:
-        _user, raw_token, row = await service.login(
-            email=email, password=password, ip=ip
-        )
+        _user, raw_token, row = await service.login(email=email, password=password, ip=ip)
     except TooManyAttempts as exc:
         return _render_auth(
             request,

@@ -19,9 +19,7 @@ logger = structlog.get_logger(__name__)
 
 REWRITE_LENGTH_FACTOR = 3
 QUOTES = "\"'«»“”„"
-PREFIX_RE = re.compile(
-    r"^\s*(?:переформулированный\s+)?(?:запрос|вопрос)\s*:\s*", re.IGNORECASE
-)
+PREFIX_RE = re.compile(r"^\s*(?:переформулированный\s+)?(?:запрос|вопрос)\s*:\s*", re.IGNORECASE)
 SPACES_RE = re.compile(r"\s+")
 
 

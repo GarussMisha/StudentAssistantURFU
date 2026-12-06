@@ -18,9 +18,9 @@ QUESTIONS = [
 ]
 
 SSE = (
-    "event: meta\ndata: {\"chat_id\": 1}\n\n"
-    "event: delta\ndata: {\"text\": \"Ответ\"}\n\n"
-    "event: done\ndata: {\"status\": \"grounded\", \"message_id\": 2}\n\n"
+    'event: meta\ndata: {"chat_id": 1}\n\n'
+    'event: delta\ndata: {"text": "Ответ"}\n\n'
+    'event: done\ndata: {"status": "grounded", "message_id": 2}\n\n'
 )
 
 
@@ -50,9 +50,7 @@ async def test_http_smoke_passes_with_login_and_sse():
                 },
             )
         )
-        route = router.post("/api/messages").mock(
-            return_value=httpx.Response(200, text=SSE)
-        )
+        route = router.post("/api/messages").mock(return_value=httpx.Response(200, text=SSE))
 
         code = await run_http_smoke(BASE, QUESTIONS)
 
@@ -85,14 +83,12 @@ async def test_http_smoke_error_event_returns_two():
     with respx.mock(base_url=BASE) as router:
         router.get("/auth").mock(return_value=httpx.Response(200, text=""))
         router.post("/auth/login").mock(
-            return_value=httpx.Response(
-                303, headers={"set-cookie": "csrf_token=session; Path=/"}
-            )
+            return_value=httpx.Response(303, headers={"set-cookie": "csrf_token=session; Path=/"})
         )
         router.post("/api/messages").mock(
             return_value=httpx.Response(
                 200,
-                text="event: error\ndata: {\"code\": \"llm_unavailable\"}\n\n",
+                text='event: error\ndata: {"code": "llm_unavailable"}\n\n',
             )
         )
 

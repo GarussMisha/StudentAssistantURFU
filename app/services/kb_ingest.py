@@ -233,8 +233,7 @@ class KbIngestService:
                     in_index = await self.index.count_doc(row.doc_key)
                     if int(chunks or 0) != in_index:
                         report.discrepancies.append(
-                            f"{row.doc_key}: PostgreSQL {chunks} чанков, "
-                            f"Qdrant {in_index} точек"
+                            f"{row.doc_key}: PostgreSQL {chunks} чанков, Qdrant {in_index} точек"
                         )
                     if not (self.md_dir / f"{row.doc_key}.md").is_file():
                         report.discrepancies.append(
@@ -243,9 +242,7 @@ class KbIngestService:
 
         orphans = await self.index.scroll_doc_keys() - indexed
         for orphan in sorted(orphans):
-            report.discrepancies.append(
-                f"{orphan}: точки в Qdrant без indexed-документа"
-            )
+            report.discrepancies.append(f"{orphan}: точки в Qdrant без indexed-документа")
         return report
 
     # ==== Обработка документа ====
@@ -269,9 +266,7 @@ class KbIngestService:
             try:
                 converted = await convert_document(self.raw_dir / file)
                 title = extract_first_h1(converted.markdown) or default_title(file)
-                chunks = chunk_document(
-                    converted.markdown, doc_key=key, title=title
-                )
+                chunks = chunk_document(converted.markdown, doc_key=key, title=title)
                 results.append(
                     DocumentResult(
                         doc_key=key,
@@ -327,9 +322,7 @@ class KbIngestService:
             await self._remove_artifacts(doc_key)
             reason = f"дубликат файла {primary}"
             await self._set_status(doc_key, "failed", error=reason)
-            return self._finish(
-                doc_key, "failed", reason=reason, started=started
-            )
+            return self._finish(doc_key, "failed", reason=reason, started=started)
 
         await self._ensure_row(
             doc_key=doc_key,
@@ -344,13 +337,9 @@ class KbIngestService:
             converted = await convert_document(self.raw_dir / file)
         except ConversionError as exc:
             await self._set_status(doc_key, "failed", error=str(exc))
-            return self._finish(
-                doc_key, "failed", reason=str(exc), started=started
-            )
+            return self._finish(doc_key, "failed", reason=str(exc), started=started)
 
-        title = _title(
-            extract_first_h1(converted.markdown) or default_title(file)
-        )
+        title = _title(extract_first_h1(converted.markdown) or default_title(file))
         await self._update_hashes(
             doc_key,
             title=title,
@@ -363,9 +352,7 @@ class KbIngestService:
             if state and state.content_sha256 == converted.content_sha256:
                 self._write_markdown(doc_key, converted.markdown)
                 await self._restore_indexed(doc_key)
-                return self._finish(
-                    doc_key, "skipped", state=state, started=started
-                )
+                return self._finish(doc_key, "skipped", state=state, started=started)
             action = Action.FULL
 
         return await self._reindex(
@@ -396,9 +383,7 @@ class KbIngestService:
         if not chunks:
             reason = "документ не содержит текста для индексации"
             await self._set_status(doc_key, "failed", error=reason)
-            return self._finish(
-                doc_key, "failed", reason=reason, started=started
-            )
+            return self._finish(doc_key, "failed", reason=reason, started=started)
 
         await self._set_status(doc_key, "embedding")
         try:
@@ -408,9 +393,7 @@ class KbIngestService:
         except EmbeddingError as exc:
             reason = str(exc)
             await self._set_status(doc_key, "failed", error=reason)
-            return self._finish(
-                doc_key, "failed", reason=reason, started=started
-            )
+            return self._finish(doc_key, "failed", reason=reason, started=started)
 
         try:
             await self.index.ensure_collection(len(vectors[0]))
@@ -452,13 +435,9 @@ class KbIngestService:
                 await self._set_status(doc_key, "failed", error=reason)
             except Exception:  # noqa: BLE001 — БД может быть недоступна
                 logger.exception("failed_status_write_failed", doc_key=doc_key)
-            return self._finish(
-                doc_key, "failed", reason=reason, started=started
-            )
+            return self._finish(doc_key, "failed", reason=reason, started=started)
 
-        return self._finish(
-            doc_key, "indexed", chunks=len(chunks), started=started
-        )
+        return self._finish(doc_key, "indexed", chunks=len(chunks), started=started)
 
     # ==== База данных ====
 
@@ -528,9 +507,7 @@ class KbIngestService:
                 row.status = "indexed"
                 await session.commit()
 
-    async def _set_status(
-        self, doc_key: str, status: str, *, error: str | None = None
-    ) -> None:
+    async def _set_status(self, doc_key: str, status: str, *, error: str | None = None) -> None:
         async with self.session_factory() as session:
             row = await self._get_row(session, doc_key)
             if row is None:
@@ -553,9 +530,7 @@ class KbIngestService:
                 row = await self._get_row(session, doc_key)
                 if row is None:
                     raise IngestConfigError(f"строка документа {doc_key} не создана")
-                await session.execute(
-                    delete(KbChunk).where(KbChunk.document_id == row.id)
-                )
+                await session.execute(delete(KbChunk).where(KbChunk.document_id == row.id))
                 session.add_all(
                     [
                         KbChunk(
@@ -586,9 +561,7 @@ class KbIngestService:
         async with self.session_factory() as session:
             row = await self._get_row(session, doc_key)
             if row is not None:
-                await session.execute(
-                    delete(KbChunk).where(KbChunk.document_id == row.id)
-                )
+                await session.execute(delete(KbChunk).where(KbChunk.document_id == row.id))
                 row.chunks_count = 0
                 await session.commit()
 
@@ -605,17 +578,13 @@ class KbIngestService:
             for row in rows:
                 absent = row.doc_key not in manifest_keys and row.status != "removed"
                 if row.status != "indexed" or absent:
-                    await session.execute(
-                        delete(KbChunk).where(KbChunk.document_id == row.id)
-                    )
+                    await session.execute(delete(KbChunk).where(KbChunk.document_id == row.id))
                     row.chunks_count = 0
                 if absent:
                     row.status = "removed"
                     row.removed_at = datetime.now(UTC)
                     row.error_message = None
-                    removed.append(
-                        DocumentResult(doc_key=row.doc_key, status="removed")
-                    )
+                    removed.append(DocumentResult(doc_key=row.doc_key, status="removed"))
             await session.commit()
 
         if self.md_dir.is_dir():
@@ -640,25 +609,17 @@ class KbIngestService:
                     )
                 )
             ).all()
-        items = [
-            (doc_key, _hex(content) or "")
-            for doc_key, content in rows
-            if content is not None
-        ]
+        items = [(doc_key, _hex(content) or "") for doc_key, content in rows if content is not None]
         return ids.corpus_content_hash(items)
 
     # ==== Вспомогательное ====
 
     def _write_markdown(self, doc_key: str, markdown: str) -> None:
         self.md_dir.mkdir(parents=True, exist_ok=True)
-        (self.md_dir / f"{doc_key}.md").write_text(
-            markdown, encoding="utf-8", newline="\n"
-        )
+        (self.md_dir / f"{doc_key}.md").write_text(markdown, encoding="utf-8", newline="\n")
 
     async def _get_row(self, session: AsyncSession, doc_key: str) -> KbDocument | None:
-        return await session.scalar(
-            select(KbDocument).where(KbDocument.doc_key == doc_key)
-        )
+        return await session.scalar(select(KbDocument).where(KbDocument.doc_key == doc_key))
 
     def _finish(
         self,

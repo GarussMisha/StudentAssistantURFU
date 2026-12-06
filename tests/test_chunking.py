@@ -62,9 +62,7 @@ def test_table_is_not_mixed_with_paragraphs():
     assert len(table_chunks) == 1
     assert table_chunks[0].text.startswith("<table>")
     assert "Абзац" not in table_chunks[0].text
-    assert all(
-        not ("<table>" in chunk.text and "Абзац" in chunk.text) for chunk in chunks
-    )
+    assert all(not ("<table>" in chunk.text and "Абзац" in chunk.text) for chunk in chunks)
 
 
 def test_extract_first_h1_ignores_fenced_code():
@@ -141,9 +139,7 @@ def test_short_trailing_chunk_is_glued_to_previous():
 
 
 def test_large_table_is_split_with_repeated_thead():
-    rows = "".join(
-        f"<tr><td>row-{index:03d}-" + "x" * 120 + "</td></tr>" for index in range(30)
-    )
+    rows = "".join(f"<tr><td>row-{index:03d}-" + "x" * 120 + "</td></tr>" for index in range(30))
     table = f"<table><thead><tr><th>Колонка</th></tr></thead><tbody>{rows}</tbody></table>"
 
     chunks = chunk_document(f"# Документ\n\n{table}\n", doc_key="doc")
@@ -168,12 +164,7 @@ def test_large_code_block_is_split_by_lines():
 
 
 def test_duplicate_chunks_are_dropped_and_indices_are_continuous():
-    markdown = (
-        "# Документ\n\n"
-        "Повторяющийся текст.\n\n"
-        "```\ncode\n```\n\n"
-        "Повторяющийся текст.\n"
-    )
+    markdown = "# Документ\n\nПовторяющийся текст.\n\n```\ncode\n```\n\nПовторяющийся текст.\n"
 
     chunks = chunk_document(markdown, doc_key="doc")
 
@@ -193,6 +184,4 @@ def test_chunk_ids_are_stable_between_runs():
     first = chunk_document(markdown, doc_key="doc")
     second = chunk_document(markdown, doc_key="doc")
 
-    assert [str(chunk.chunk_id) for chunk in first] == [
-        str(chunk.chunk_id) for chunk in second
-    ]
+    assert [str(chunk.chunk_id) for chunk in first] == [str(chunk.chunk_id) for chunk in second]

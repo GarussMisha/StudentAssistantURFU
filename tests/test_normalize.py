@@ -30,7 +30,7 @@ def test_fenced_code_is_not_touched():
 
 
 def test_existing_html_table_is_not_changed():
-    table = '<table><thead><tr><th>A</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table>'
+    table = "<table><thead><tr><th>A</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table>"
     raw = f"До\n\n{table}\n\nПосле\n"
 
     result = normalize_markdown(raw)
@@ -40,7 +40,7 @@ def test_existing_html_table_is_not_changed():
 
 
 def test_pipe_table_is_converted_to_html():
-    raw = "| Метрика | Значение |\n|---|---|\n| A & B | < 5 |\n| C | \"quote\" |\n"
+    raw = '| Метрика | Значение |\n|---|---|\n| A & B | < 5 |\n| C | "quote" |\n'
 
     result = markdown_tables_to_html(raw)
 

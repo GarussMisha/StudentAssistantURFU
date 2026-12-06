@@ -51,9 +51,7 @@ async def db() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
         chat = Chat(user_id=student.id, title="Чат", messages_count=4)
         session.add(chat)
         await session.flush()
-        question = Message(
-            chat_id=chat.id, seq=1, role="user", content_md="вопрос"
-        )
+        question = Message(chat_id=chat.id, seq=1, role="user", content_md="вопрос")
         answer = Message(
             chat_id=chat.id,
             seq=2,
@@ -61,9 +59,7 @@ async def db() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
             content_md="ответ",
             status="grounded",
         )
-        failed = Message(
-            chat_id=chat.id, seq=3, role="assistant", status="no_reply"
-        )
+        failed = Message(chat_id=chat.id, seq=3, role="assistant", status="no_reply")
         session.add_all([question, answer, failed])
         await session.flush()
 
@@ -115,9 +111,7 @@ def _client(factory) -> httpx.AsyncClient:
 async def test_upsert_creates_updates_and_deletes(db):
     async with db() as session:
         service = RatingService(session)
-        created = await service.upsert(
-            user_id=db.user_id, message_id=db.answer_id, value="like"
-        )
+        created = await service.upsert(user_id=db.user_id, message_id=db.answer_id, value="like")
         assert created.value == "like"
 
         updated = await service.upsert(
@@ -129,9 +123,7 @@ async def test_upsert_creates_updates_and_deletes(db):
         assert updated.value == "dislike"
         assert updated.comment == "неточно"
 
-        removed = await service.upsert(
-            user_id=db.user_id, message_id=db.answer_id, value=None
-        )
+        removed = await service.upsert(user_id=db.user_id, message_id=db.answer_id, value=None)
         assert removed is None
         assert (await session.scalars(select(MessageRating))).all() == []
 
@@ -223,9 +215,7 @@ async def test_rating_api_errors(db):
             json={"value": "neutral"},
             headers=headers,
         )
-        no_csrf = await client.put(
-            f"/api/messages/{db.answer_id}/rating", json={"value": "like"}
-        )
+        no_csrf = await client.put(f"/api/messages/{db.answer_id}/rating", json={"value": "like"})
 
     assert missing.status_code == 404
     assert missing.json()["error"]["code"] == "not_found"
@@ -238,9 +228,7 @@ def test_chat_js_has_rating_and_lazy_history_handlers():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    script = (root / "app" / "web" / "static" / "chat.js").read_text(
-        encoding="utf-8"
-    )
+    script = (root / "app" / "web" / "static" / "chat.js").read_text(encoding="utf-8")
 
     assert "Лайк" in script
     assert "Дизлайк" in script

@@ -48,9 +48,7 @@ class LoginThrottle:
         remaining = failures[-1] + self.block_seconds - current
         return max(1, math.ceil(remaining))
 
-    def register_failure(
-        self, email: str, ip: str, *, now: float | None = None
-    ) -> None:
+    def register_failure(self, email: str, ip: str, *, now: float | None = None) -> None:
         """Учесть неудачную попытку."""
         current = time.monotonic() if now is None else now
         failures = self._prune((email, ip), current)

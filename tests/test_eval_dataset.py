@@ -40,17 +40,14 @@ def _question(question_id: str, subset: str, documents: list[str]) -> dict:
 
 def _grounded_questions(count: int = 20) -> list[dict]:
     return [
-        _question(f"g{index:02d}", "grounded", [DOCS[index % len(DOCS)]])
-        for index in range(count)
+        _question(f"g{index:02d}", "grounded", [DOCS[index % len(DOCS)]]) for index in range(count)
     ]
 
 
 def _dataset(questions: list[dict] | None = None, **overrides) -> dict:
     if questions is None:
         questions = _grounded_questions()
-        questions += [
-            _question(f"u{index:02d}", "ungrounded", []) for index in range(20)
-        ]
+        questions += [_question(f"u{index:02d}", "ungrounded", []) for index in range(20)]
     data = {"version": 1, "corpus_content_hash": HASH, "questions": questions}
     data.update(overrides)
     return data
@@ -176,8 +173,7 @@ def _candidates(count: int = 60) -> dict:
     return {
         "version": 1,
         "candidates": [
-            {"id": f"c{index:02d}", "question": f"Кандидат {index}?"}
-            for index in range(count)
+            {"id": f"c{index:02d}", "question": f"Кандидат {index}?"} for index in range(count)
         ],
     }
 

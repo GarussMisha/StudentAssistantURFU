@@ -9,9 +9,7 @@ from starlette.requests import Request
 
 
 def _request(headers: dict[str, str]) -> Request:
-    raw_headers = [
-        (key.lower().encode(), value.encode()) for key, value in headers.items()
-    ]
+    raw_headers = [(key.lower().encode(), value.encode()) for key, value in headers.items()]
     return Request({"type": "http", "method": "POST", "headers": raw_headers})
 
 
@@ -28,9 +26,7 @@ async def test_token_absent():
 
 
 async def test_anonymous_double_submit():
-    valid = _request(
-        {"cookie": "csrf_token=abc", "X-CSRF-Token": "abc"}
-    )
+    valid = _request({"cookie": "csrf_token=abc", "X-CSRF-Token": "abc"})
     missing = _request({"cookie": "csrf_token=abc"})
     foreign = _request({"cookie": "csrf_token=abc", "X-CSRF-Token": "zzz"})
 

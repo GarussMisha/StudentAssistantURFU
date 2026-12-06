@@ -18,9 +18,7 @@ MULTI_TURN_TOTAL = 5
 MULTI_TURN_TURNS = 3
 
 DIALOGUE_KEYS = frozenset({"version", "dialogues"})
-DIALOGUE_ITEM_KEYS = frozenset(
-    {"id", "expected_documents", "criterion", "turns", "notes"}
-)
+DIALOGUE_ITEM_KEYS = frozenset({"id", "expected_documents", "criterion", "turns", "notes"})
 
 
 @dataclass(frozen=True)
@@ -69,9 +67,7 @@ def load_multi_turn(
         dialogues.append(dialogue)
 
     if len(dialogues) != MULTI_TURN_TOTAL:
-        raise DatasetError(
-            f"нужно {MULTI_TURN_TOTAL} диалогов, найдено {len(dialogues)}"
-        )
+        raise DatasetError(f"нужно {MULTI_TURN_TOTAL} диалогов, найдено {len(dialogues)}")
     return tuple(dialogues)
 
 
@@ -87,17 +83,17 @@ def _parse_dialogue(item: Any, indexed: Mapping[str, str]) -> Dialogue:
         raise DatasetError("у диалога пустой id")
 
     documents = item.get("expected_documents")
-    if not isinstance(documents, list) or not documents or not all(
-        isinstance(document, str) and document for document in documents
+    if (
+        not isinstance(documents, list)
+        or not documents
+        or not all(isinstance(document, str) and document for document in documents)
     ):
         raise DatasetError(f"{dialogue_id}: expected_documents должен быть непустым списком")
     if len(set(documents)) != len(documents):
         raise DatasetError(f"{dialogue_id}: повтор в expected_documents")
     for document in documents:
         if document not in indexed:
-            raise DatasetError(
-                f"{dialogue_id}: документ {document} отсутствует среди indexed"
-            )
+            raise DatasetError(f"{dialogue_id}: документ {document} отсутствует среди indexed")
 
     turns = item.get("turns")
     if not isinstance(turns, list) or not all(
@@ -105,9 +101,7 @@ def _parse_dialogue(item: Any, indexed: Mapping[str, str]) -> Dialogue:
     ):
         raise DatasetError(f"{dialogue_id}: turns должен быть списком непустых строк")
     if len(turns) != MULTI_TURN_TURNS:
-        raise DatasetError(
-            f"{dialogue_id}: нужно {MULTI_TURN_TURNS} реплики, найдено {len(turns)}"
-        )
+        raise DatasetError(f"{dialogue_id}: нужно {MULTI_TURN_TURNS} реплики, найдено {len(turns)}")
 
     criterion = item.get("criterion")
     if not isinstance(criterion, str) or not criterion.strip():

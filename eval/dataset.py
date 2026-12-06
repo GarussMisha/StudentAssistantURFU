@@ -78,9 +78,7 @@ class Dataset:
         if unknown:
             raise DatasetError(f"неизвестные id в --only: {', '.join(unknown)}")
         selected = set(only)
-        return tuple(
-            question for question in self.questions if question.id in selected
-        )
+        return tuple(question for question in self.questions if question.id in selected)
 
 
 def load_dataset(
@@ -112,8 +110,7 @@ def load_dataset(
         raise DatasetError("не задан corpus_content_hash")
     if stored_hash != corpus_hash:
         raise DatasetError(
-            "corpus_content_hash датасета не совпадает с текущим корпусом: "
-            "пересоберите датасет"
+            "corpus_content_hash датасета не совпадает с текущим корпусом: пересоберите датасет"
         )
 
     items = raw.get("questions")
@@ -189,15 +186,11 @@ def _parse_question(item: Any) -> Question:
     )
 
 
-def _check_documents(
-    questions: Sequence[Question], indexed: Mapping[str, str]
-) -> None:
+def _check_documents(questions: Sequence[Question], indexed: Mapping[str, str]) -> None:
     for question in questions:
         for document in question.expected_documents:
             if document not in indexed:
-                raise DatasetError(
-                    f"{question.id}: документ {document} отсутствует среди indexed"
-                )
+                raise DatasetError(f"{question.id}: документ {document} отсутствует среди indexed")
 
 
 def _check_counts(questions: Sequence[Question]) -> None:
@@ -205,18 +198,12 @@ def _check_counts(questions: Sequence[Question]) -> None:
     grounded = sum(1 for question in questions if question.subset == GROUNDED)
     ungrounded = sum(1 for question in questions if question.subset == UNGROUNDED)
     if grounded != GROUNDED_TOTAL:
-        raise DatasetError(
-            f"нужно {GROUNDED_TOTAL} grounded-вопросов, найдено {grounded}"
-        )
+        raise DatasetError(f"нужно {GROUNDED_TOTAL} grounded-вопросов, найдено {grounded}")
     if ungrounded != UNGROUNDED_TOTAL:
-        raise DatasetError(
-            f"нужно {UNGROUNDED_TOTAL} ungrounded-вопросов, найдено {ungrounded}"
-        )
+        raise DatasetError(f"нужно {UNGROUNDED_TOTAL} ungrounded-вопросов, найдено {ungrounded}")
 
 
-def _check_coverage(
-    questions: Sequence[Question], indexed: Mapping[str, str]
-) -> None:
+def _check_coverage(questions: Sequence[Question], indexed: Mapping[str, str]) -> None:
     counts: Counter[str] = Counter()
     covered: set[str] = set()
     for question in questions:
@@ -251,9 +238,7 @@ class Candidate:
     notes: str = ""
 
 
-def load_candidates(
-    path: Path, *, minimum: int = CANDIDATES_MIN
-) -> tuple[Candidate, ...]:
+def load_candidates(path: Path, *, minimum: int = CANDIDATES_MIN) -> tuple[Candidate, ...]:
     """Прочитать пул кандидатов и проверить схему, количество и уникальность."""
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -294,12 +279,8 @@ def load_candidates(
         notes = item.get("notes", "")
         if not isinstance(notes, str):
             raise DatasetError(f"{candidate_id}: notes должен быть строкой")
-        candidates.append(
-            Candidate(id=candidate_id, question=question.strip(), notes=notes)
-        )
+        candidates.append(Candidate(id=candidate_id, question=question.strip(), notes=notes))
 
     if len(candidates) < minimum:
-        raise DatasetError(
-            f"в пуле {len(candidates)} кандидатов, нужно минимум {minimum}"
-        )
+        raise DatasetError(f"в пуле {len(candidates)} кандидатов, нужно минимум {minimum}")
     return tuple(candidates)

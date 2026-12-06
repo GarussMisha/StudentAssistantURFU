@@ -18,9 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
-requires_db = pytest.mark.skipif(
-    not TEST_DATABASE_URL, reason="TEST_DATABASE_URL не задан"
-)
+requires_db = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_URL не задан")
 
 
 @pytest.fixture
@@ -54,9 +52,7 @@ async def _chat(session: AsyncSession, user: User) -> Chat:
     return chat
 
 
-async def _assistant_message(
-    session: AsyncSession, chat: Chat, seq: int = 2
-) -> Message:
+async def _assistant_message(session: AsyncSession, chat: Chat, seq: int = 2) -> Message:
     message = Message(
         chat_id=chat.id,
         seq=seq,
@@ -74,18 +70,10 @@ async def test_message_rating_is_unique_per_message(session: AsyncSession):
     user = await _user(session)
     chat = await _chat(session, user)
     message = await _assistant_message(session, chat)
-    session.add(
-        MessageRating(
-            message_id=message.id, user_id=user.id, value="like"
-        )
-    )
+    session.add(MessageRating(message_id=message.id, user_id=user.id, value="like"))
     await session.commit()
 
-    session.add(
-        MessageRating(
-            message_id=message.id, user_id=user.id, value="dislike"
-        )
-    )
+    session.add(MessageRating(message_id=message.id, user_id=user.id, value="dislike"))
 
     with pytest.raises(IntegrityError):
         await session.commit()
@@ -96,11 +84,7 @@ async def test_message_rating_value_is_limited(session: AsyncSession):
     user = await _user(session)
     chat = await _chat(session, user)
     message = await _assistant_message(session, chat)
-    session.add(
-        MessageRating(
-            message_id=message.id, user_id=user.id, value="neutral"
-        )
-    )
+    session.add(MessageRating(message_id=message.id, user_id=user.id, value="neutral"))
 
     with pytest.raises(IntegrityError):
         await session.commit()
@@ -111,11 +95,7 @@ async def test_deleting_message_cascades_to_rating(session: AsyncSession):
     user = await _user(session)
     chat = await _chat(session, user)
     message = await _assistant_message(session, chat)
-    session.add(
-        MessageRating(
-            message_id=message.id, user_id=user.id, value="like"
-        )
-    )
+    session.add(MessageRating(message_id=message.id, user_id=user.id, value="like"))
     await session.commit()
 
     await session.delete(message)
@@ -139,11 +119,7 @@ async def test_deleting_user_cascades_to_sessions_ratings_and_chats(
     )
     chat = await _chat(session, user)
     message = await _assistant_message(session, chat)
-    session.add(
-        MessageRating(
-            message_id=message.id, user_id=user.id, value="dislike"
-        )
-    )
+    session.add(MessageRating(message_id=message.id, user_id=user.id, value="dislike"))
     await session.commit()
 
     await session.delete(user)
@@ -175,20 +151,17 @@ async def test_migration_0003_removes_service_user(monkeypatch):
 
     engine = create_async_engine(normalize_database_url(url))
     async with engine.connect() as connection:
-        users = (
-            await connection.execute(text("SELECT email FROM users"))
-        ).scalars().all()
+        users = (await connection.execute(text("SELECT email FROM users"))).scalars().all()
         tables = (
-            await connection.execute(
-                text(
-                    "SELECT tablename FROM pg_tables "
-                    "WHERE schemaname = 'public'"
+            (
+                await connection.execute(
+                    text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     await engine.dispose()
 
     assert users == []
-    assert {"sessions", "message_ratings", "users", "chats", "messages"} <= set(
-        tables
-    )
+    assert {"sessions", "message_ratings", "users", "chats", "messages"} <= set(tables)

@@ -50,9 +50,7 @@ async def test_waiting_ticket_acquires_after_release():
 
 
 async def test_waiting_timeout_frees_queue_position():
-    scheduler = LLMScheduler(
-        max_concurrency=1, max_queue=1, timeout_seconds=0.01
-    )
+    scheduler = LLMScheduler(max_concurrency=1, max_queue=1, timeout_seconds=0.01)
     active = scheduler.admit()
     waiting = scheduler.admit()
 

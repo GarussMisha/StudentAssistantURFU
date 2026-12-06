@@ -85,8 +85,7 @@ def _scores(value: int = 2) -> dict:
             **{f"u{index:02d}": {"value": value, "comment": ""} for index in range(20)},
         },
         "multi_turn_scores": {
-            f"mt{index:02d}": {"value": value, "comment": ""}
-            for index in range(1, 6)
+            f"mt{index:02d}": {"value": value, "comment": ""} for index in range(1, 6)
         },
     }
 
@@ -96,21 +95,15 @@ def run_dir(tmp_path, monkeypatch):
     runs = tmp_path / "runs"
     run = runs / "2026-12-05_1200"
     run.mkdir(parents=True)
-    (run / "answers.json").write_text(
-        json.dumps(_answers(), ensure_ascii=False), encoding="utf-8"
-    )
-    (run / "multi_turn.json").write_text(
-        json.dumps(_multi(), ensure_ascii=False), encoding="utf-8"
-    )
+    (run / "answers.json").write_text(json.dumps(_answers(), ensure_ascii=False), encoding="utf-8")
+    (run / "multi_turn.json").write_text(json.dumps(_multi(), ensure_ascii=False), encoding="utf-8")
     monkeypatch.setattr(report_module, "RUNS_DIR", runs)
     monkeypatch.setattr(report_module, "REPORT_PATH", tmp_path / "report.md")
     return run
 
 
 def _write_scores(run, data) -> None:
-    (run / "scores.yaml").write_text(
-        yaml.safe_dump(data, allow_unicode=True), encoding="utf-8"
-    )
+    (run / "scores.yaml").write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
 
 
 def test_report_passes_and_writes_artifacts(run_dir):

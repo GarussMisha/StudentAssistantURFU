@@ -119,9 +119,7 @@ def finalize_result(
     """Общая классификация статуса, цитат и предупреждения для обоих режимов."""
     sources: list[Source] = []
     if grounded:
-        citation = extract_citations(
-            text, chunks[:context_chunks], max_sources=max_sources
-        )
+        citation = extract_citations(text, chunks[:context_chunks], max_sources=max_sources)
         text = citation.content_md
         sources = citation.sources
         grounded = bool(sources)
@@ -135,9 +133,7 @@ def finalize_result(
             meta=meta,
         )
     if grounded:
-        return RagResult(
-            status="grounded", content_md=text, sources=sources, meta=meta
-        )
+        return RagResult(status="grounded", content_md=text, sources=sources, meta=meta)
     return RagResult(
         status="ungrounded",
         content_md=ensure_warning(text),
@@ -235,9 +231,7 @@ class RagService:
             )
             if merged:
                 chunks = merged
-                text, prepared = await self._grounded_pass(
-                    question, prepared_history, chunks
-                )
+                text, prepared = await self._grounded_pass(question, prepared_history, chunks)
                 tokens_in = prepared.tokens_in
                 insufficient = SENTINEL in text
             else:
@@ -299,9 +293,7 @@ class RagService:
         )
         text = await self.llm.complete(
             system=GROUNDED_SYSTEM_PROMPT,
-            user=build_grounded_user_prompt(
-                question, prepared.chunks, prepared.history
-            ),
+            user=build_grounded_user_prompt(question, prepared.chunks, prepared.history),
         )
         return text, prepared
 
@@ -509,9 +501,7 @@ class RagService:
             ):
                 yield RagDelta(delta)
             prompt = build_ungrounded_user_prompt(question, prepared_history)
-            tokens_in = count_tokens(
-                f"{UNGROUNDED_SYSTEM_PROMPT}\n\n{prompt}"
-            )
+            tokens_in = count_tokens(f"{UNGROUNDED_SYSTEM_PROMPT}\n\n{prompt}")
             if ungrounded_state.stopped:
                 yield self._stopped(
                     text=ungrounded_state.emitted,
@@ -551,8 +541,7 @@ class RagService:
             result = finalize_result(
                 text=state.emitted,
                 chunks=chunks,
-                context_chunks=len(prepared.chunks) if prepared
-else 0,
+                context_chunks=len(prepared.chunks) if prepared else 0,
                 grounded=True,
                 max_sources=self.settings.MAX_SOURCES,
                 meta=meta,
@@ -588,9 +577,7 @@ else 0,
         stream = self.llm.stream(system=system, user=user)
         iterator = stream.__aiter__()
         try:
-            async with asyncio.timeout(
-                self.settings.LLM_FIRST_TOKEN_TIMEOUT_SECONDS
-            ):
+            async with asyncio.timeout(self.settings.LLM_FIRST_TOKEN_TIMEOUT_SECONDS):
                 first = await anext(iterator)
         except StopAsyncIteration:
             return
@@ -619,13 +606,9 @@ else 0,
         state.prepared = prepared
         buffer = ""
         sentinel_mode = True
-        user = build_grounded_user_prompt(
-            question, prepared.chunks, prepared.history
-        )
+        user = build_grounded_user_prompt(question, prepared.chunks, prepared.history)
 
-        async for piece in self._stream_llm(
-            system=GROUNDED_SYSTEM_PROMPT, user=user
-        ):
+        async for piece in self._stream_llm(system=GROUNDED_SYSTEM_PROMPT, user=user):
             if self._cancelled(cancel):
                 state.stopped = True
                 break
@@ -667,9 +650,7 @@ else 0,
         buffer = ""
         first_line_done = False
 
-        async for piece in self._stream_llm(
-            system=UNGROUNDED_SYSTEM_PROMPT, user=user
-        ):
+        async for piece in self._stream_llm(system=UNGROUNDED_SYSTEM_PROMPT, user=user):
             if self._cancelled(cancel):
                 state.stopped = True
                 break

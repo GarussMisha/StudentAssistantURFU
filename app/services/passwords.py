@@ -51,7 +51,7 @@ def check_needs_rehash(password_hash: str) -> bool:
     """Нужно ли перехешировать пароль при успешном входе."""
     try:
         return _hasher.check_needs_rehash(password_hash)
-    except (InvalidHashError, UnicodeEncodeError):
+    except InvalidHashError, UnicodeEncodeError:
         return True
 
 

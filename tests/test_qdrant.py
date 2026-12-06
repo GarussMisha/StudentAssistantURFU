@@ -8,9 +8,7 @@ from app.rag.qdrant import DimensionMismatchError, QdrantIndex
 from qdrant_client.http import models as qmodels
 
 TEST_QDRANT_URL = os.environ.get("TEST_QDRANT_URL")
-requires_qdrant = pytest.mark.skipif(
-    not TEST_QDRANT_URL, reason="TEST_QDRANT_URL не задан"
-)
+requires_qdrant = pytest.mark.skipif(not TEST_QDRANT_URL, reason="TEST_QDRANT_URL не задан")
 
 COLLECTION = "test_kb_chunks"
 

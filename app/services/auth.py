@@ -110,9 +110,7 @@ class AuthService:
         self.sessions = SessionService(session, self.settings)
 
     async def _find_user(self, email: str) -> User | None:
-        return await self.session.scalar(
-            select(User).where(User.email == email)
-        )
+        return await self.session.scalar(select(User).where(User.email == email))
 
     async def register(
         self,
@@ -151,9 +149,7 @@ class AuthService:
         await self.session.commit()
         return user, raw_token, row
 
-    async def login(
-        self, *, email: str, password: str, ip: str
-    ) -> tuple[User, str, UserSession]:
+    async def login(self, *, email: str, password: str, ip: str) -> tuple[User, str, UserSession]:
         """Проверить вход, создать новую сессию и учесть троттлинг."""
         normalized = normalize_email(email)
         retry_after = self.throttle.retry_after(normalized, ip)
@@ -220,9 +216,7 @@ class AuthService:
             )
 
         user.password_hash = hash_password(new_password)
-        await self.sessions.revoke_all(
-            user.id, except_session_id=context.session.id
-        )
+        await self.sessions.revoke_all(user.id, except_session_id=context.session.id)
         csrf_token = await self.sessions.rotate_csrf(context.session)
         await self.session.commit()
         return csrf_token

@@ -34,9 +34,7 @@ LONG_TEXT = (
 )
 
 
-LONG_TEXT_B = LONG_TEXT.replace(
-    "УНИКАЛЬНЫЙ_ФРАГМЕНТ_ТЕКСТА_12345", "ВТОРОЙ_ФРАГМЕНТ_ТЕКСТА_67890"
-)
+LONG_TEXT_B = LONG_TEXT.replace("УНИКАЛЬНЫЙ_ФРАГМЕНТ_ТЕКСТА_12345", "ВТОРОЙ_ФРАГМЕНТ_ТЕКСТА_67890")
 
 
 class FakeEmbedder:
@@ -75,18 +73,14 @@ async def index() -> AsyncIterator[QdrantIndex]:
     await instance.close()
 
 
-def make_kb(
-    tmp_path: Path, documents: dict[str, str], order: list[str] | None = None
-) -> Path:
+def make_kb(tmp_path: Path, documents: dict[str, str], order: list[str] | None = None) -> Path:
     kb = tmp_path / "kb"
     raw = kb / "raw"
     raw.mkdir(parents=True, exist_ok=True)
     names = order or list(documents)
     manifest = {
         "version": 1,
-        "documents": [
-            {"file": name, "material_type": "book"} for name in names
-        ],
+        "documents": [{"file": name, "material_type": "book"} for name in names],
     }
     for name, text in documents.items():
         (raw / name).write_text(text, encoding="utf-8", newline="\n")
@@ -113,23 +107,17 @@ def service(kb: Path, factory, index: QdrantIndex, embedder: FakeEmbedder) -> Kb
 
 async def get_document(factory, doc_key: str) -> KbDocument:
     async with factory() as session:
-        row = await session.scalar(
-            select(KbDocument).where(KbDocument.doc_key == doc_key)
-        )
+        row = await session.scalar(select(KbDocument).where(KbDocument.doc_key == doc_key))
         assert row is not None
         return row
 
 
 async def count_chunks(factory, doc_key: str) -> int:
     async with factory() as session:
-        row = await session.scalar(
-            select(KbDocument).where(KbDocument.doc_key == doc_key)
-        )
+        row = await session.scalar(select(KbDocument).where(KbDocument.doc_key == doc_key))
         return int(
             await session.scalar(
-                select(func.count())
-                .select_from(KbChunk)
-                .where(KbChunk.document_id == row.id)
+                select(func.count()).select_from(KbChunk).where(KbChunk.document_id == row.id)
             )
             or 0
         )
@@ -271,9 +259,7 @@ async def test_duplicate_winner_is_alphabetically_smallest(tmp_path, session_fac
 
 
 @requires_services
-async def test_verify_detects_missing_point_without_changes(
-    tmp_path, session_factory, index
-):
+async def test_verify_detects_missing_point_without_changes(tmp_path, session_factory, index):
     kb = make_kb(tmp_path, {"a.md": LONG_TEXT})
     await service(kb, session_factory, index, FakeEmbedder()).run()
     await index.delete_doc("a")
@@ -328,9 +314,7 @@ async def test_recreate_collection_forces_full_reindex(tmp_path, session_factory
     await service(kb, session_factory, index, FakeEmbedder()).run()
 
     embedder = FakeEmbedder()
-    report = await service(kb, session_factory, index, embedder).run(
-        recreate_collection=True
-    )
+    report = await service(kb, session_factory, index, embedder).run(recreate_collection=True)
 
     assert report.results[0].status == "indexed"
     assert embedder.calls == 1

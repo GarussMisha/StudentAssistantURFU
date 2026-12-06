@@ -81,13 +81,12 @@ def default_title(file_name: str) -> str:
     return stem or doc_key_for(file_name)
 
 
-def _validate_structure(document: ManifestDocument, seen_files: dict[str, str],
-                        seen_keys: dict[str, str]) -> None:
+def _validate_structure(
+    document: ManifestDocument, seen_files: dict[str, str], seen_keys: dict[str, str]
+) -> None:
     file_name = document.file
     if "/" in file_name or "\\" in file_name or Path(file_name).name != file_name:
-        raise ManifestError(
-            f"недопустимый file {file_name!r}: подпапки в raw/ не поддерживаются"
-        )
+        raise ManifestError(f"недопустимый file {file_name!r}: подпапки в raw/ не поддерживаются")
     doc_key = doc_key_for(file_name)
     if not DOC_KEY_RE.fullmatch(doc_key):
         raise ManifestError(
@@ -96,8 +95,7 @@ def _validate_structure(document: ManifestDocument, seen_files: dict[str, str],
         )
     if file_name in seen_files:
         raise ManifestError(
-            f"дубликат file {file_name!r} в манифесте "
-            f"(также указан у {seen_files[file_name]!r})"
+            f"дубликат file {file_name!r} в манифесте (также указан у {seen_files[file_name]!r})"
         )
     if doc_key in seen_keys:
         raise ManifestError(

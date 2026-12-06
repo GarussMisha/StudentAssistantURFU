@@ -36,9 +36,7 @@ def no_sleep(monkeypatch):
 
 @respx.mock
 async def test_retry_after_429_then_success():
-    route = respx.post(URL).mock(
-        side_effect=[httpx.Response(429, json={"error": "rate"}), _ok(2)]
-    )
+    route = respx.post(URL).mock(side_effect=[httpx.Response(429, json={"error": "rate"}), _ok(2)])
 
     vectors = await EmbeddingClient().embed_documents(["a", "b"])
 
@@ -71,15 +69,18 @@ async def test_three_5xx_then_success():
 async def test_batches_are_limited_to_32():
     route = respx.post(URL).mock(
         side_effect=[
-            httpx.Response(200, json={
-                "object": "list",
-                "data": [
-                    {"object": "embedding", "index": index, "embedding": [0.0]}
-                    for index in range(32)
-                ],
-                "model": "test",
-                "usage": {"prompt_tokens": 1, "total_tokens": 1},
-            }),
+            httpx.Response(
+                200,
+                json={
+                    "object": "list",
+                    "data": [
+                        {"object": "embedding", "index": index, "embedding": [0.0]}
+                        for index in range(32)
+                    ],
+                    "model": "test",
+                    "usage": {"prompt_tokens": 1, "total_tokens": 1},
+                },
+            ),
             _ok(5),
         ]
     )
@@ -96,9 +97,7 @@ async def test_batches_are_limited_to_32():
 
 @respx.mock
 async def test_non_retryable_error_fails_immediately():
-    route = respx.post(URL).mock(
-        return_value=httpx.Response(400, json={"error": "bad request"})
-    )
+    route = respx.post(URL).mock(return_value=httpx.Response(400, json={"error": "bad request"}))
 
     with pytest.raises(EmbeddingError):
         await EmbeddingClient().embed_documents(["a"])
@@ -133,9 +132,7 @@ async def test_embed_query_without_prefix_keeps_text():
 
 @respx.mock
 async def test_embed_query_error_raises():
-    route = respx.post(URL).mock(
-        return_value=httpx.Response(400, json={"error": "bad request"})
-    )
+    route = respx.post(URL).mock(return_value=httpx.Response(400, json={"error": "bad request"}))
 
     with pytest.raises(EmbeddingError):
         await EmbeddingClient().embed_query("вопрос")

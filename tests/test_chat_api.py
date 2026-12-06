@@ -27,9 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
-requires_db = pytest.mark.skipif(
-    not TEST_DATABASE_URL, reason="TEST_DATABASE_URL не задан"
-)
+requires_db = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_URL не задан")
 
 SOURCE = Source(
     source_no=1,
@@ -135,23 +133,15 @@ async def _stream(client, payload):
 
 
 @requires_db
-async def test_first_message_creates_chat_and_streams(
-    db, monkeypatch
-):
+async def test_first_message_creates_chat_and_streams(db, monkeypatch):
     from app.api import messages as messages_module
 
-    monkeypatch.setattr(
-        messages_module, "build_rag_service", _fake_rag_factory
-    )
+    monkeypatch.setattr(messages_module, "build_rag_service", _fake_rag_factory)
     registry = StreamRegistry()
     app = _app(db, registry, LLMScheduler(timeout_seconds=1))
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(
-        transport=transport, base_url="http://test"
-    ) as client:
-        events = await _stream(
-            client, {"chat_id": None, "text": "Что такое Scrum?"}
-        )
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        events = await _stream(client, {"chat_id": None, "text": "Что такое Scrum?"})
 
     names = [name for name, _ in events]
     assert names[0] == "meta"
@@ -168,13 +158,7 @@ async def test_first_message_creates_chat_and_streams(
 
     async with db() as session:
         chats = list((await session.scalars(select(Chat))).all())
-        messages = list(
-            (
-                await session.scalars(
-                    select(Message).order_by(Message.seq)
-                )
-            ).all()
-        )
+        messages = list((await session.scalars(select(Message).order_by(Message.seq))).all())
     assert len(chats) == 1
     assert chats[0].messages_count == 2
     assert [message.seq for message in messages] == [1, 2]
@@ -185,17 +169,13 @@ async def test_first_message_creates_chat_and_streams(
 async def test_unknown_chat_returns_404_without_saving(db, monkeypatch):
     from app.api import messages as messages_module
 
-    monkeypatch.setattr(
-        messages_module, "build_rag_service", _fake_rag_factory
-    )
+    monkeypatch.setattr(messages_module, "build_rag_service", _fake_rag_factory)
     registry = StreamRegistry()
     app = _app(db, registry, LLMScheduler(timeout_seconds=1))
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        response = await client.post(
-            "/api/messages", json={"chat_id": 999, "text": "Вопрос"}
-        )
+        response = await client.post("/api/messages", json={"chat_id": 999, "text": "Вопрос"})
 
     assert registry.get(999) is None
     assert response.status_code == 404
@@ -208,9 +188,7 @@ async def test_unknown_chat_returns_404_without_saving(db, monkeypatch):
 async def test_chat_limit_returns_409_without_new_messages(db):
     async with db() as session:
         service = ConversationService(session)
-        turn = await service.create_turn(
-            "Вопрос", None, user_id=db.user.id
-        )
+        turn = await service.create_turn("Вопрос", None, user_id=db.user.id)
         turn.chat.messages_count = 40
         await session.commit()
     registry = StreamRegistry()
@@ -230,18 +208,14 @@ async def test_chat_limit_returns_409_without_new_messages(db):
     assert response.json()["error"]["code"] == "chat_limit_reached"
     async with db() as session:
         assert (
-            await session.scalar(
-                select(Message).where(Message.chat_id == turn.chat.id)
-            )
+            await session.scalar(select(Message).where(Message.chat_id == turn.chat.id))
         ).seq == 1
 
 
 @requires_db
 async def test_generation_in_progress_returns_409(db):
     async with db() as session:
-        turn = await ConversationService(session).create_turn(
-            "Вопрос", None, user_id=db.user.id
-        )
+        turn = await ConversationService(session).create_turn("Вопрос", None, user_id=db.user.id)
     registry = StreamRegistry()
     registry.start(turn.chat.id)
     app = _app(db, registry, LLMScheduler(timeout_seconds=1))
@@ -259,18 +233,14 @@ async def test_generation_in_progress_returns_409(db):
 
 @requires_db
 async def test_busy_scheduler_returns_503(db):
-    scheduler = LLMScheduler(
-        max_concurrency=1, max_queue=0, timeout_seconds=1
-    )
+    scheduler = LLMScheduler(max_concurrency=1, max_queue=0, timeout_seconds=1)
     ticket = scheduler.admit()
     app = _app(db, StreamRegistry(), scheduler)
     try:
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"
         ) as client:
-            response = await client.post(
-                "/api/messages", json={"text": "Вопрос"}
-            )
+            response = await client.post("/api/messages", json={"text": "Вопрос"})
     finally:
         await ticket.release()
 
@@ -281,9 +251,7 @@ async def test_busy_scheduler_returns_503(db):
 @requires_db
 async def test_stop_is_idempotent_and_saves_partial_text(db):
     async with db() as session:
-        turn = await ConversationService(session).create_turn(
-            "Вопрос", None, user_id=db.user.id
-        )
+        turn = await ConversationService(session).create_turn("Вопрос", None, user_id=db.user.id)
     registry = StreamRegistry()
     handle = registry.start(turn.chat.id)
     handle.message_id = turn.assistant_message.id
@@ -310,9 +278,7 @@ async def test_stop_is_idempotent_and_saves_partial_text(db):
 async def test_chats_and_messages_endpoints(db):
     async with db() as session:
         service = ConversationService(session)
-        first = await service.create_turn(
-            "Первый чат", None, user_id=db.user.id
-        )
+        first = await service.create_turn("Первый чат", None, user_id=db.user.id)
         await service.finish_message(
             first.assistant_message.id,
             user_id=db.user.id,
@@ -320,18 +286,14 @@ async def test_chats_and_messages_endpoints(db):
             status="grounded",
             sources=[asdict(SOURCE)],
         )
-        await service.create_turn(
-            "Второй чат", None, user_id=db.user.id
-        )
+        await service.create_turn("Второй чат", None, user_id=db.user.id)
     app = _app(db, StreamRegistry(), LLMScheduler(timeout_seconds=1))
 
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
         chats = await client.get("/api/chats?limit=1")
-        messages = await client.get(
-            f"/api/chats/{first.chat.id}/messages?limit=40"
-        )
+        messages = await client.get(f"/api/chats/{first.chat.id}/messages?limit=40")
         invalid = await client.get("/api/chats?cursor=bad")
         missing = await client.get("/api/chats/999/messages")
 
@@ -357,17 +319,13 @@ async def test_chats_and_messages_endpoints(db):
 async def test_message_logs_do_not_contain_question_text(db, monkeypatch, caplog):
     from app.api import messages as messages_module
 
-    monkeypatch.setattr(
-        messages_module, "build_rag_service", _fake_rag_factory
-    )
+    monkeypatch.setattr(messages_module, "build_rag_service", _fake_rag_factory)
     app = _app(db, StreamRegistry(), LLMScheduler(timeout_seconds=1))
     transport = httpx.ASGITransport(app=app)
     marker = "УНИКАЛЬНЫЙ_МАРКЕР_777"
 
     with caplog.at_level("INFO"):
-        async with httpx.AsyncClient(
-            transport=transport, base_url="http://test"
-        ) as client:
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             await _stream(client, {"text": marker})
 
     assert marker not in caplog.text

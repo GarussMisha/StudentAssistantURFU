@@ -10,9 +10,7 @@ from app.rag.retrieval import RetrievalError, RetrievalService
 from qdrant_client.http import models as qmodels
 
 TEST_QDRANT_URL = os.environ.get("TEST_QDRANT_URL")
-requires_qdrant = pytest.mark.skipif(
-    not TEST_QDRANT_URL, reason="TEST_QDRANT_URL не задан"
-)
+requires_qdrant = pytest.mark.skipif(not TEST_QDRANT_URL, reason="TEST_QDRANT_URL не задан")
 
 COLLECTION = "test_retrieval_chunks"
 
@@ -37,9 +35,7 @@ class FakeIndex:
         self.calls = []
 
     async def search(self, vector, *, limit, score_threshold):
-        self.calls.append(
-            {"vector": vector, "limit": limit, "score_threshold": score_threshold}
-        )
+        self.calls.append({"vector": vector, "limit": limit, "score_threshold": score_threshold})
         if self.error:
             raise self.error
         return self.points
@@ -61,9 +57,7 @@ def _point(chunk_id, score, text="текст", **payload):
 
 def _service(index, embedder=None, **overrides):
     settings = get_settings().model_copy(update=overrides)
-    return RetrievalService(
-        embedder=embedder or FakeEmbedder(), index=index, settings=settings
-    )
+    return RetrievalService(embedder=embedder or FakeEmbedder(), index=index, settings=settings)
 
 
 async def test_search_maps_payload_and_sorts_by_score():
@@ -84,9 +78,7 @@ async def test_search_maps_payload_and_sorts_by_score():
 async def test_search_uses_limit_and_threshold_from_settings():
     index = FakeIndex()
 
-    await _service(
-        index, RETRIEVAL_TOP_K=3, RETRIEVAL_SCORE_THRESHOLD=0.5
-    ).search("вопрос")
+    await _service(index, RETRIEVAL_TOP_K=3, RETRIEVAL_SCORE_THRESHOLD=0.5).search("вопрос")
 
     assert index.calls[0]["limit"] == 3
     assert index.calls[0]["score_threshold"] == 0.5

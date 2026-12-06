@@ -24,9 +24,7 @@ def _client(factory) -> httpx.AsyncClient:
             yield session
 
     app.dependency_overrides[get_session] = override_session
-    return httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
-    )
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
 
 
 async def _register(client, password="пароль123"):

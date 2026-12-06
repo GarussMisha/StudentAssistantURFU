@@ -79,9 +79,7 @@ def sse_event(event: str, payload: dict) -> str:
 
 
 def _error_event(code: str, message: str, *, retryable: bool) -> str:
-    return sse_event(
-        "error", {"code": code, "message": message, "retryable": retryable}
-    )
+    return sse_event("error", {"code": code, "message": message, "retryable": retryable})
 
 
 @router.put("/messages/{message_id}/rating")
@@ -117,8 +115,7 @@ async def update_rating(
             details={"fields": {"comment": "Не более 1000 символов"}},
         )
     return JSONResponse(
-        content=rating_payload(rating)
-        or {"value": None, "comment": None, "updated_at": None}
+        content=rating_payload(rating) or {"value": None, "comment": None, "updated_at": None}
     )
 
 
@@ -126,9 +123,7 @@ async def update_rating(
 async def create_message(
     request: Request,
     payload: MessageCreate,
-    factory: Annotated[
-        async_sessionmaker[AsyncSession], Depends(get_session_factory)
-    ],
+    factory: Annotated[async_sessionmaker[AsyncSession], Depends(get_session_factory)],
     registry: Annotated[StreamRegistry, Depends(get_registry)],
     scheduler: Annotated[LLMScheduler, Depends(get_scheduler)],
     user: Annotated[User, Depends(get_current_user)],
@@ -154,9 +149,7 @@ async def create_message(
             handle = registry.start(payload.chat_id)
         async with factory() as session:
             service = ConversationService(session, settings)
-            turn = await service.create_turn(
-                payload.text, payload.chat_id, user_id=user.id
-            )
+            turn = await service.create_turn(payload.text, payload.chat_id, user_id=user.id)
         if handle is None:
             handle = registry.start(turn.chat.id)
         handle.message_id = turn.assistant_message.id
@@ -220,9 +213,7 @@ async def create_message(
                 async with build_rag_service(settings) as rag:
                     async with factory() as session:
                         service = ConversationService(session, settings)
-                        history = await service.load_history(
-                            chat_id, before_seq=user_seq
-                        )
+                        history = await service.load_history(chat_id, before_seq=user_seq)
                     async for event in rag.ask_stream(
                         question,
                         history,
@@ -230,9 +221,7 @@ async def create_message(
                     ):
                         if isinstance(event, RagDelta):
                             handle.partial_text += event.text
-                            await queue.put(
-                                sse_event("delta", {"text": event.text})
-                            )
+                            await queue.put(sse_event("delta", {"text": event.text}))
                         elif isinstance(event, RagCompleted):
                             final = event
             except LLMError:
@@ -250,7 +239,7 @@ async def create_message(
                     )
                 )
                 return
-            except (EmbeddingError, RetrievalError):
+            except EmbeddingError, RetrievalError:
                 logger.warning(
                     "chat_generation_failed",
                     chat_id=chat_id,

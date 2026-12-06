@@ -118,10 +118,7 @@ def _table_to_html(header: list[str], body: list[list[str]]) -> str:
         "<tr>" + "".join(f"<td>{html.escape(cell, quote=True)}</td>" for cell in row) + "</tr>"
         for row in body
     )
-    return (
-        f"<table><thead><tr>{head}</tr></thead>"
-        f"<tbody>{rows}</tbody></table>"
-    )
+    return f"<table><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>"
 
 
 def markdown_tables_to_html(text: str) -> str:
@@ -133,11 +130,7 @@ def markdown_tables_to_html(text: str) -> str:
     index = 0
     while index < len(protected):
         line = protected[index]
-        if (
-            "|" in line
-            and index + 1 < len(protected)
-            and _is_separator(protected[index + 1])
-        ):
+        if "|" in line and index + 1 < len(protected) and _is_separator(protected[index + 1]):
             header = _split_row(line)
             body: list[list[str]] = []
             cursor = index + 2

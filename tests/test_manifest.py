@@ -39,15 +39,9 @@ def test_valid_manifest():
         lambda data: data.update(version=2),
         lambda data: data["documents"][0].update(material_type="article_v2"),
         lambda data: data.update(documents=[]),
-        lambda data: data["documents"].append(
-            {"file": "01_scrum.md", "material_type": "other"}
-        ),
-        lambda data: data["documents"].append(
-            {"file": "01_scrum.pdf", "material_type": "other"}
-        ),
-        lambda data: data["documents"].append(
-            {"file": "документ.md", "material_type": "other"}
-        ),
+        lambda data: data["documents"].append({"file": "01_scrum.md", "material_type": "other"}),
+        lambda data: data["documents"].append({"file": "01_scrum.pdf", "material_type": "other"}),
+        lambda data: data["documents"].append({"file": "документ.md", "material_type": "other"}),
         lambda data: data["documents"][0].update(file="nested/01_scrum.md"),
         lambda data: data.update(documents="not-a-list"),
     ],

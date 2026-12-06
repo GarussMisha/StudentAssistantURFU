@@ -23,9 +23,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
-requires_db = pytest.mark.skipif(
-    not TEST_DATABASE_URL, reason="TEST_DATABASE_URL не задан"
-)
+requires_db = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_URL не задан")
 
 QDRANT_URL = "http://127.0.0.1:6333"
 
@@ -102,9 +100,7 @@ def test_probe_statuses_affect_overall(monkeypatch, llm, embedding, expected):
     monkeypatch.setattr(health_module, "probe_components", _probe)
     monkeypatch.setattr(health_module, "check_db", _async_true)
     monkeypatch.setattr(health_module, "check_qdrant", _async_true)
-    monkeypatch.setattr(
-        health_module, "load_kb_stats", _stats_loader(KbStats(total=1, indexed=1))
-    )
+    monkeypatch.setattr(health_module, "load_kb_stats", _stats_loader(KbStats(total=1, indexed=1)))
     client = TestClient(create_app())
 
     body = client.get("/health").json()
@@ -136,9 +132,7 @@ def test_db_down_returns_503_and_down(monkeypatch):
 def test_qdrant_down_degrades(monkeypatch):
     monkeypatch.setattr(health_module, "check_db", _async_true)
     monkeypatch.setattr(health_module, "check_qdrant", _async_false)
-    monkeypatch.setattr(
-        health_module, "load_kb_stats", _stats_loader(KbStats(total=1, indexed=1))
-    )
+    monkeypatch.setattr(health_module, "load_kb_stats", _stats_loader(KbStats(total=1, indexed=1)))
     client = TestClient(create_app())
 
     response = client.get("/health")
@@ -196,9 +190,7 @@ def _status(**overrides) -> dict:
         (_status(kb="empty"), "degraded"),
         (_status(db_ok=False), "down"),
         (
-            _status(
-                db_ok=False, qdrant_ok=False, llm="down", embedding="down", kb="degraded"
-            ),
+            _status(db_ok=False, qdrant_ok=False, llm="down", embedding="down", kb="degraded"),
             "down",
         ),
     ],
@@ -226,9 +218,7 @@ async def test_qdrant_down_on_connection_error(monkeypatch):
     from app.core.config import get_settings
 
     get_settings.cache_clear()
-    respx.get(f"{QDRANT_URL}/collections").mock(
-        side_effect=httpx.ConnectError("нет соединения")
-    )
+    respx.get(f"{QDRANT_URL}/collections").mock(side_effect=httpx.ConnectError("нет соединения"))
 
     assert await check_qdrant() is False
 

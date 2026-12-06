@@ -35,9 +35,7 @@ def text_sha256(text: str) -> str:
     return sha256_hex(text)
 
 
-def chunk_id(
-    doc_key: str, heading_path: str, chunk_index: int, text_sha256_hex: str
-) -> UUID:
+def chunk_id(doc_key: str, heading_path: str, chunk_index: int, text_sha256_hex: str) -> UUID:
     """Стабильный идентификатор точки (`uuid5`, валиден как point ID Qdrant)."""
     seed = f"{doc_key}|{heading_path}|{chunk_index}|{text_sha256_hex}"
     return uuid5(KB_NAMESPACE, seed)

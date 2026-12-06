@@ -48,12 +48,7 @@ def _format_date(value: datetime) -> str:
 
 
 async def _chat_count(session: AsyncSession, user_id: int) -> int:
-    return (
-        await session.scalar(
-            select(func.count(Chat.id)).where(Chat.user_id == user_id)
-        )
-        or 0
-    )
+    return await session.scalar(select(func.count(Chat.id)).where(Chat.user_id == user_id)) or 0
 
 
 @router.get("/profile", response_class=HTMLResponse)
@@ -132,12 +127,11 @@ async def delete_history(
             message="Подтвердите удаление истории",
             details={"fields": {"confirm": "Требуется confirm: true"}},
         )
+
     def stop_stream(chat_id: int) -> None:
         registry.stop(chat_id)
         registry.detach(chat_id)
 
     service = ConversationService(session)
-    deleted = await service.delete_history(
-        context.user.id, on_chat=stop_stream
-    )
+    deleted = await service.delete_history(context.user.id, on_chat=stop_stream)
     return JSONResponse(content={"deleted_chats": deleted})

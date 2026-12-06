@@ -85,18 +85,14 @@ class QdrantIndex:
         batch = list(points)
         if not batch:
             return
-        await self.client.upsert(
-            collection_name=self.collection, points=batch, wait=True
-        )
+        await self.client.upsert(collection_name=self.collection, points=batch, wait=True)
 
     async def delete_doc(self, doc_key: str) -> None:
         if not await self.client.collection_exists(self.collection):
             return
         await self.client.delete(
             collection_name=self.collection,
-            points_selector=qmodels.FilterSelector(
-                filter=self._doc_filter(doc_key)
-            ),
+            points_selector=qmodels.FilterSelector(filter=self._doc_filter(doc_key)),
             wait=True,
         )
 
@@ -154,9 +150,5 @@ class QdrantIndex:
     @staticmethod
     def _doc_filter(doc_key: str) -> qmodels.Filter:
         return qmodels.Filter(
-            must=[
-                qmodels.FieldCondition(
-                    key="doc_key", match=qmodels.MatchValue(value=doc_key)
-                )
-            ]
+            must=[qmodels.FieldCondition(key="doc_key", match=qmodels.MatchValue(value=doc_key))]
         )

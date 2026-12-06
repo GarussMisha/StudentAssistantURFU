@@ -34,9 +34,7 @@ def rating_payload(rating: MessageRating | None) -> dict | None:
     return {
         "value": rating.value,
         "comment": rating.comment,
-        "updated_at": updated.astimezone(UTC).isoformat(timespec="seconds").replace(
-            "+00:00", "Z"
-        ),
+        "updated_at": updated.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z"),
     }
 
 
@@ -72,9 +70,7 @@ class RatingService:
 
         if value is None:
             await self.session.execute(
-                delete(MessageRating).where(
-                    MessageRating.message_id == message_id
-                )
+                delete(MessageRating).where(MessageRating.message_id == message_id)
             )
             await self.session.commit()
             return None
@@ -106,17 +102,13 @@ class RatingService:
         await self.session.commit()
         return rating
 
-    async def by_message_ids(
-        self, message_ids: list[int]
-    ) -> dict[int, MessageRating]:
+    async def by_message_ids(self, message_ids: list[int]) -> dict[int, MessageRating]:
         """Оценки страницы одним запросом — без N+1."""
         if not message_ids:
             return {}
         rows = (
             await self.session.scalars(
-                select(MessageRating).where(
-                    MessageRating.message_id.in_(message_ids)
-                )
+                select(MessageRating).where(MessageRating.message_id.in_(message_ids))
             )
         ).all()
         return {row.message_id: row for row in rows}

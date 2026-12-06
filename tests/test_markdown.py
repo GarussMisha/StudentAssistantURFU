@@ -4,9 +4,7 @@ from app.web.markdown import render_markdown
 
 
 def test_renders_lists_tables_and_code():
-    html = render_markdown(
-        "| a | b |\n|---|---|\n| 1 | 2 |\n\n- пункт\n\n```python\nprint(1)\n```"
-    )
+    html = render_markdown("| a | b |\n|---|---|\n| 1 | 2 |\n\n- пункт\n\n```python\nprint(1)\n```")
 
     assert "<table>" in html
     assert "<ul>" in html

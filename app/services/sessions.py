@@ -43,9 +43,7 @@ def _now() -> datetime:
 class SessionService:
     """Операции над сессиями в рамках одной async-сессии."""
 
-    def __init__(
-        self, session: AsyncSession, settings: Settings | None = None
-    ) -> None:
+    def __init__(self, session: AsyncSession, settings: Settings | None = None) -> None:
         self.session = session
         self.settings = settings or get_settings()
 
@@ -70,9 +68,7 @@ class SessionService:
         if not raw_token:
             return None
         row = await self.session.scalar(
-            select(UserSession).where(
-                UserSession.token_hash == hash_token(raw_token)
-            )
+            select(UserSession).where(UserSession.token_hash == hash_token(raw_token))
         )
         if row is None or row.expires_at <= _now():
             return None
@@ -100,9 +96,7 @@ class SessionService:
         await self.session.flush()
         return row.csrf_token
 
-    async def revoke_all(
-        self, user_id: int, *, except_session_id: int | None = None
-    ) -> int:
+    async def revoke_all(self, user_id: int, *, except_session_id: int | None = None) -> int:
         """Отозвать все сессии пользователя, кроме указанной."""
         stmt = delete(UserSession).where(UserSession.user_id == user_id)
         if except_session_id is not None:
@@ -123,9 +117,7 @@ class SessionService:
         return result.rowcount or 0
 
 
-def set_session_cookie(
-    response: Response, raw_token: str, settings: Settings
-) -> None:
+def set_session_cookie(response: Response, raw_token: str, settings: Settings) -> None:
     """Cookie сессии: HttpOnly, SameSite=Lax, Secure по настройке."""
     response.set_cookie(
         SESSION_COOKIE,

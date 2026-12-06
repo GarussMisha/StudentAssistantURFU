@@ -36,9 +36,7 @@ def test_success_returns_zero(capsys):
 
 
 def test_failed_document_returns_one():
-    service = FakeService(
-        _report(DocumentResult("a", "failed", reason="скан"))
-    )
+    service = FakeService(_report(DocumentResult("a", "failed", reason="скан")))
 
     assert main([], service_factory=lambda: service) == EXIT_FAILED
 

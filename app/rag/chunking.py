@@ -312,10 +312,7 @@ def _chunks_for_section(section: Section, title: str, params: ChunkParams) -> li
 
     def flush_text() -> None:
         if text_buffer:
-            pieces.extend(
-                (piece, False)
-                for piece in _split_text("\n\n".join(text_buffer), params)
-            )
+            pieces.extend((piece, False) for piece in _split_text("\n\n".join(text_buffer), params))
             text_buffer.clear()
 
     for block in section.blocks:
@@ -335,10 +332,7 @@ def _chunks_for_section(section: Section, title: str, params: ChunkParams) -> li
         merged = f"{pieces[-2][0].rstrip()}\n\n{pieces[-1][0].lstrip()}"
         pieces[-2:] = [(merged, False)]
 
-    return [
-        Chunk(heading_path=heading_path, text=piece.strip())
-        for piece, _atomic in pieces
-    ]
+    return [Chunk(heading_path=heading_path, text=piece.strip()) for piece, _atomic in pieces]
 
 
 def chunk_document(
@@ -371,7 +365,5 @@ def chunk_document(
 
     for index, chunk in enumerate(result):
         chunk.chunk_index = index
-        chunk.chunk_id = ids.chunk_id(
-            doc_key, chunk.heading_path, index, chunk.text_sha256
-        )
+        chunk.chunk_id = ids.chunk_id(doc_key, chunk.heading_path, index, chunk.text_sha256)
     return result

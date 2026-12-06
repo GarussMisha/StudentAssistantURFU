@@ -115,9 +115,7 @@ async def test_grounded_answer_uses_cited_sources():
 
 
 async def test_grounded_answer_meta():
-    service, _, _ = _service(
-        [_chunk(1, score=0.87)], "Содержательный ответ [1].\nИСТОЧНИКИ: 1"
-    )
+    service, _, _ = _service([_chunk(1, score=0.87)], "Содержательный ответ [1].\nИСТОЧНИКИ: 1")
 
     result = await service.ask("вопрос")
 

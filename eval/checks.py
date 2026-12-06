@@ -50,9 +50,7 @@ def expected_doc_hit(
     return set(expected_documents) <= found
 
 
-def no_links_in_ungrounded(
-    subset: str, sources: Sequence[Mapping[str, Any]]
-) -> bool:
+def no_links_in_ungrounded(subset: str, sources: Sequence[Mapping[str, Any]]) -> bool:
     """У ответа без подтверждения не должно быть источников."""
     if subset != UNGROUNDED:
         return True
@@ -86,9 +84,7 @@ def aggregate(records: Sequence[Mapping[str, Any]]) -> dict[str, float | int]:
     """Агрегаты smoke: прошедшие вопросы, цитаты и сбои."""
     grounded = [record for record in records if record["subset"] == GROUNDED]
     ungrounded = [record for record in records if record["subset"] == UNGROUNDED]
-    citation_valid = sum(
-        1 for record in records if record["checks"]["sources_resolvable"]
-    )
+    citation_valid = sum(1 for record in records if record["checks"]["sources_resolvable"])
     return {
         "total": len(records),
         "grounded_total": len(grounded),
@@ -96,9 +92,7 @@ def aggregate(records: Sequence[Mapping[str, Any]]) -> dict[str, float | int]:
         "ungrounded_total": len(ungrounded),
         "ungrounded_pass": sum(1 for record in ungrounded if record["passed"]),
         "citation_validity": (citation_valid / len(records)) if records else 0.0,
-        "failures": sum(
-            1 for record in records if not record["checks"]["no_failure"]
-        ),
+        "failures": sum(1 for record in records if not record["checks"]["no_failure"]),
     }
 
 

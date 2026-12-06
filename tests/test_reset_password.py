@@ -90,7 +90,4 @@ def test_main_reports_configuration_error():
     def broken_factory():
         raise RuntimeError("нет подключения")
 
-    assert (
-        main(["--email", "student@urfu.ru"], session_factory=broken_factory)
-        == EXIT_CONFIG
-    )
+    assert main(["--email", "student@urfu.ru"], session_factory=broken_factory) == EXIT_CONFIG

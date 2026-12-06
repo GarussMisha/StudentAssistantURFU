@@ -197,9 +197,7 @@ async def test_ungrounded_warning_is_the_first_delta():
     events = await _collect(service, "Вопрос")
 
     deltas = [event.text for event in events if isinstance(event, RagDelta)]
-    assert deltas[0] == (
-        f"{UNGROUNDED_WARNING}\n\nКороткий ответ из общих знаний."
-    )
+    assert deltas[0] == (f"{UNGROUNDED_WARNING}\n\nКороткий ответ из общих знаний.")
     assert events[-1].status == "ungrounded"
 
 
@@ -207,9 +205,7 @@ async def test_stop_after_first_delta_returns_partial_text():
     llm = StoppingStreamLLM()
     service = _service([], [[_chunk()]], llm=llm)
 
-    events = await _collect(
-        service, "Вопрос", cancel=llm.stop_event.is_set
-    )
+    events = await _collect(service, "Вопрос", cancel=llm.stop_event.is_set)
 
     completed = events[-1]
     assert completed.stopped is True

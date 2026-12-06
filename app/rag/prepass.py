@@ -38,9 +38,7 @@ class PrepassResult:
     def duplicates(self) -> dict[str, str]:
         """`doc_key`-проигравший → `doc_key`-победитель."""
         return {
-            key: entry.duplicate_of
-            for key, entry in self.entries.items()
-            if entry.duplicate_of
+            key: entry.duplicate_of for key, entry in self.entries.items() if entry.duplicate_of
         }
 
 
@@ -74,9 +72,7 @@ def run_prepass(manifest: Manifest, raw_dir: Path) -> PrepassResult:
             by_hash.setdefault(entry.source_sha256, []).append(doc_key)
 
     winners = {
-        digest: min(doc_keys, key=str)
-        for digest, doc_keys in by_hash.items()
-        if len(doc_keys) > 1
+        digest: min(doc_keys, key=str) for digest, doc_keys in by_hash.items() if len(doc_keys) > 1
     }
     for digest, doc_keys in by_hash.items():
         winner = winners.get(digest)

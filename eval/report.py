@@ -122,15 +122,13 @@ def load_scores(path: Path) -> tuple[dict[str, dict[str, Any]], dict[str, dict[s
     if not isinstance(scores_raw, dict) or not scores_raw:
         raise ReportError("в scores.yaml нет оценок questions")
     scores = {
-        str(item_id): _parse_score(str(item_id), value)
-        for item_id, value in scores_raw.items()
+        str(item_id): _parse_score(str(item_id), value) for item_id, value in scores_raw.items()
     }
     multi_raw = raw.get("multi_turn_scores") or {}
     if not isinstance(multi_raw, dict):
         raise ReportError("multi_turn_scores должен быть объектом")
     multi = {
-        str(item_id): _parse_score(str(item_id), value)
-        for item_id, value in multi_raw.items()
+        str(item_id): _parse_score(str(item_id), value) for item_id, value in multi_raw.items()
     }
     return scores, multi
 
@@ -144,9 +142,7 @@ def _require_complete(
     missing = [str(record["id"]) for record in records if record["id"] not in scores]
     extra = sorted(set(scores) - {str(record["id"]) for record in records})
     if missing:
-        raise ReportError(
-            f"{subset}: не оценены {', '.join(missing)}"
-        )
+        raise ReportError(f"{subset}: не оценены {', '.join(missing)}")
     if extra:
         raise ReportError(f"{subset}: лишние оценки {', '.join(extra)}")
 
@@ -160,11 +156,7 @@ def apply_scores(
     for record in records:
         item = dict(record)
         score = scores[str(record["id"])]
-        manual_pass = (
-            score["value"] == 2
-            if record["subset"] == "grounded"
-            else score["value"] >= 1
-        )
+        manual_pass = score["value"] == 2 if record["subset"] == "grounded" else score["value"] >= 1
         item["score"] = score["value"]
         item["comment"] = score["comment"]
         item["citation_semantic_miss"] = score["citation_semantic_miss"]
@@ -257,8 +249,7 @@ def write_report(
     if incomparable:
         lines.extend(
             [
-                "> ⚠️ Результат несравним с предыдущим отчётом: изменились модель "
-                "или корпус.",
+                "> ⚠️ Результат несравним с предыдущим отчётом: изменились модель или корпус.",
                 "",
             ]
         )
@@ -272,9 +263,7 @@ def write_report(
         ]
     )
     for record in questions:
-        documents = ", ".join(
-            str(source.get("doc_key", "")) for source in record["sources"]
-        )
+        documents = ", ".join(str(source.get("doc_key", "")) for source in record["sources"])
         lines.append(
             "| "
             + " | ".join(
@@ -326,12 +315,10 @@ def write_report(
             "## Агрегаты",
             "",
             f"- grounded_pass: {metrics['grounded_pass']}/{metrics['grounded_total']}",
-            f"- ungrounded_pass: {metrics['ungrounded_pass']}/"
-            f"{metrics['ungrounded_total']}",
+            f"- ungrounded_pass: {metrics['ungrounded_pass']}/{metrics['ungrounded_total']}",
             f"- citation_validity: {float(metrics['citation_validity']):.0%}",
             f"- failures: {metrics['failures']}",
-            f"- multi_turn_pass: {metrics['multi_turn_pass']}/"
-            f"{metrics['multi_turn_total']}",
+            f"- multi_turn_pass: {metrics['multi_turn_pass']}/{metrics['multi_turn_total']}",
             f"- оценки вопросов: 0 — {question_dist[0]}, 1 — {question_dist[1]}, "
             f"2 — {question_dist[2]}",
             "",

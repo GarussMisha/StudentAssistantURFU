@@ -67,9 +67,7 @@ def _app(factory):
     app.dependency_overrides[get_session] = override_session
     app.dependency_overrides[get_session_factory] = lambda: factory
     app.dependency_overrides[get_registry] = lambda: StreamRegistry()
-    app.dependency_overrides[get_scheduler] = lambda: LLMScheduler(
-        timeout_seconds=1
-    )
+    app.dependency_overrides[get_scheduler] = lambda: LLMScheduler(timeout_seconds=1)
     return app
 
 
@@ -100,9 +98,7 @@ async def test_api_without_session_returns_401(db, method, path):
 async def test_mutating_api_without_csrf_returns_403(db):
     async with _client(db) as client:
         client.cookies.set("sa_session", db.raw_token)
-        response = await client.post(
-            "/api/messages", json={"text": "вопрос"}
-        )
+        response = await client.post("/api/messages", json={"text": "вопрос"})
 
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "csrf_invalid"
@@ -129,12 +125,8 @@ async def test_foreign_chat_returns_404(db):
     async with _client(db) as client:
         client.cookies.set("sa_session", db.raw_token)
         headers = {"X-CSRF-Token": db.csrf}
-        messages = await client.get(
-            f"/api/chats/{db.foreign_chat_id}/messages"
-        )
-        stop = await client.post(
-            f"/api/chats/{db.foreign_chat_id}/stop", headers=headers
-        )
+        messages = await client.get(f"/api/chats/{db.foreign_chat_id}/messages")
+        stop = await client.post(f"/api/chats/{db.foreign_chat_id}/stop", headers=headers)
         post = await client.post(
             "/api/messages",
             json={"chat_id": db.foreign_chat_id, "text": "вопрос"},

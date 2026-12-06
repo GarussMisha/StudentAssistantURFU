@@ -35,9 +35,7 @@ def _iso(value: datetime | None) -> str | None:
         return None
     if value.tzinfo is None:
         value = value.replace(tzinfo=UTC)
-    return value.astimezone(UTC).isoformat(timespec="seconds").replace(
-        "+00:00", "Z"
-    )
+    return value.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def chat_payload(chat: Chat) -> dict:
@@ -51,9 +49,7 @@ def chat_payload(chat: Chat) -> dict:
     }
 
 
-def message_payload(
-    message: Message, rating: MessageRating | None = None
-) -> dict:
+def message_payload(message: Message, rating: MessageRating | None = None) -> dict:
     """Представление сообщения; HTML ответа санитайзится на сервере."""
     payload: dict = {
         "id": message.id,
@@ -80,9 +76,7 @@ async def list_chats(
 ) -> dict:
     """Чаты владельца сессии, самые свежие первыми."""
     try:
-        chats, next_cursor = await service.list_chats(
-            user.id, limit=limit, cursor=cursor
-        )
+        chats, next_cursor = await service.list_chats(user.id, limit=limit, cursor=cursor)
     except ValueError:
         return error_response(
             request,
@@ -107,9 +101,7 @@ async def list_messages(
 ) -> dict:
     """Лента сообщений владельца по возрастанию `seq`."""
     try:
-        page = await service.list_messages(
-            chat_id, user.id, limit=limit, before_seq=before_seq
-        )
+        page = await service.list_messages(chat_id, user.id, limit=limit, before_seq=before_seq)
     except ChatNotFound:
         return error_response(
             request,
@@ -121,10 +113,7 @@ async def list_messages(
         [message.id for message in page.items]
     )
     return {
-        "items": [
-            message_payload(message, ratings.get(message.id))
-            for message in page.items
-        ],
+        "items": [message_payload(message, ratings.get(message.id)) for message in page.items],
         "has_more": page.has_more,
         "oldest_seq": page.oldest_seq,
     }

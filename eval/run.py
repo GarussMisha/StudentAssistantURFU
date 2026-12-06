@@ -259,9 +259,7 @@ async def run_dialogue(dialogue: Dialogue, service: Any) -> dict[str, Any]:
     }
 
 
-async def run_dialogues(
-    dialogues: Sequence[Dialogue], service: Any
-) -> list[dict[str, Any]]:
+async def run_dialogues(dialogues: Sequence[Dialogue], service: Any) -> list[dict[str, Any]]:
     """Последовательный прогон диалогов; сбой не останавливает остальные."""
     records: list[dict[str, Any]] = []
     for number, dialogue in enumerate(dialogues, start=1):
@@ -279,7 +277,7 @@ def _git_commit() -> str:
             timeout=5,
             check=False,
         )
-    except (OSError, subprocess.SubprocessError):
+    except OSError, subprocess.SubprocessError:
         return "unknown"
     return output.stdout.strip() or "unknown"
 
@@ -322,9 +320,7 @@ def write_worksheet(
         "|---|---|---|---|---|---|---|---|---|",
     ]
     for record in records:
-        documents = ", ".join(
-            str(source.get("doc_key", "")) for source in record["sources"]
-        )
+        documents = ", ".join(str(source.get("doc_key", "")) for source in record["sources"])
         lines.append(
             "| "
             + " | ".join(
@@ -487,11 +483,7 @@ async def _run(
     try:
         dataset = load_dataset(dataset_path, indexed=indexed, corpus_hash=corpus_hash)
         questions = dataset.select(only)
-        dialogues = (
-            ()
-            if only
-            else load_multi_turn(Path(args.multi_turn), indexed=indexed)
-        )
+        dialogues = () if only else load_multi_turn(Path(args.multi_turn), indexed=indexed)
     except DatasetError as exc:
         print(f"ошибка датасета: {exc}", file=sys.stderr)
         return EXIT_INPUT
@@ -559,9 +551,7 @@ async def run_http_smoke(url: str, questions: Sequence[Question]) -> int:
     base = url.rstrip("/")
     selected = list(questions)[:HTTP_SMOKE_QUESTIONS]
     try:
-        async with httpx.AsyncClient(
-            base_url=base, timeout=60.0, follow_redirects=False
-        ) as client:
+        async with httpx.AsyncClient(base_url=base, timeout=60.0, follow_redirects=False) as client:
             await client.get("/auth")
             csrf = client.cookies.get("csrf_token") or ""
             response = await client.post(

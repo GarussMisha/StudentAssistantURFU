@@ -65,9 +65,7 @@ class LangChainLLM:
             timeout=settings.LLM_REQUEST_TIMEOUT_SECONDS,
         )
 
-    async def complete(
-        self, *, system: str, user: str, temperature: float | None = None
-    ) -> str:
+    async def complete(self, *, system: str, user: str, temperature: float | None = None) -> str:
         """Один вызов генерации; ошибки провайдера превращаются в `LLMError`."""
         model = self._model
         if temperature is not None:

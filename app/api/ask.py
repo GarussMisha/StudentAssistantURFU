@@ -23,12 +23,8 @@ from app.services.rag_answer import build_rag_service
 
 router = APIRouter(prefix="/api", tags=["ask"])
 
-AskText = Annotated[
-    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)
-]
-HistoryText = Annotated[
-    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=800)
-]
+AskText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+HistoryText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=800)]
 
 
 class HistoryItem(BaseModel):
@@ -63,9 +59,7 @@ async def ask(
     _csrf: Annotated[None, Depends(require_csrf)],
 ) -> JSONResponse:
     """Ответ по базе знаний в контексте владельца сессии."""
-    history = [
-        ChatMessage(role=item.role, content=item.content) for item in payload.history
-    ]
+    history = [ChatMessage(role=item.role, content=item.content) for item in payload.history]
     try:
         async with build_rag_service() as service:
             result = await service.ask(payload.text, history or None)
@@ -76,7 +70,7 @@ async def ask(
             code="llm_unavailable",
             message="Сервис генерации временно недоступен",
         )
-    except (EmbeddingError, RetrievalError):
+    except EmbeddingError, RetrievalError:
         return error_response(
             request,
             status_code=503,

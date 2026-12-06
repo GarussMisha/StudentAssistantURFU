@@ -30,9 +30,7 @@ def _record(subset="grounded", passed=True, status="grounded", citation=True, fa
 def _questions(grounded=20, ungrounded=20, failed_grounded=0):
     records = [_record() for _ in range(grounded - failed_grounded)]
     records += [_record(passed=False) for _ in range(failed_grounded)]
-    records += [
-        _record(subset="ungrounded", status="ungrounded") for _ in range(ungrounded)
-    ]
+    records += [_record(subset="ungrounded", status="ungrounded") for _ in range(ungrounded)]
     return records
 
 
@@ -79,9 +77,12 @@ def test_evaluate_and_pass():
     )
 
     assert all(result.values())
-    assert checks.evaluate(
-        subset="ungrounded", status="grounded", expected_documents=[], sources=[]
-    )["status_match"] is False
+    assert (
+        checks.evaluate(subset="ungrounded", status="grounded", expected_documents=[], sources=[])[
+            "status_match"
+        ]
+        is False
+    )
 
 
 def test_aggregate_and_thresholds_pass():
@@ -107,11 +108,7 @@ def test_thresholds_report_grounded_failure():
 
 def test_thresholds_report_multi_turn_failure():
     metrics = checks.aggregate(_questions())
-    metrics.update(
-        checks.multi_turn_aggregate(
-            [{"passed": True}] * 3 + [{"passed": False}] * 2
-        )
-    )
+    metrics.update(checks.multi_turn_aggregate([{"passed": True}] * 3 + [{"passed": False}] * 2))
 
     failures = checks.threshold_failures(metrics)
 

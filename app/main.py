@@ -53,9 +53,7 @@ def _is_api(request: Request) -> bool:
     return request.url.path.startswith("/api")
 
 
-async def _http_exception_handler(
-    request: Request, exc: StarletteHTTPException
-) -> JSONResponse:
+async def _http_exception_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
     if _is_api(request):
         return error_response(
             request,
@@ -74,10 +72,7 @@ async def _http_exception_handler(
 async def _validation_exception_handler(
     request: Request, exc: RequestValidationError
 ) -> JSONResponse:
-    fields = {
-        ".".join(str(part) for part in error["loc"]): error["msg"]
-        for error in exc.errors()
-    }
+    fields = {".".join(str(part) for part in error["loc"]): error["msg"] for error in exc.errors()}
     if _is_api(request):
         return error_response(
             request,
@@ -103,14 +98,10 @@ async def _auth_required_handler(
     path = request.url.path or "/"
     if request.url.query:
         path = f"{path}?{request.url.query}"
-    return RedirectResponse(
-        url=f"/auth?next={quote(path, safe='/')}", status_code=303
-    )
+    return RedirectResponse(url=f"/auth?next={quote(path, safe='/')}", status_code=303)
 
 
-async def _csrf_invalid_handler(
-    request: Request, _exc: CsrfInvalid
-) -> JSONResponse:
+async def _csrf_invalid_handler(request: Request, _exc: CsrfInvalid) -> JSONResponse:
     if _is_api(request):
         return error_response(
             request,

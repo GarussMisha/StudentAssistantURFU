@@ -123,9 +123,7 @@ async def load_kb_stats() -> KbStats | None:
                 await session.execute(
                     select(
                         func.count().label("total"),
-                        func.count()
-                        .filter(KbDocument.status == "indexed")
-                        .label("indexed"),
+                        func.count().filter(KbDocument.status == "indexed").label("indexed"),
                         func.coalesce(
                             func.sum(
                                 case(
@@ -141,9 +139,7 @@ async def load_kb_stats() -> KbStats | None:
                         func.max(KbDocument.indexed_at)
                         .filter(KbDocument.status == "indexed")
                         .label("indexed_at"),
-                        func.count()
-                        .filter(KbDocument.status == "failed")
-                        .label("failed"),
+                        func.count().filter(KbDocument.status == "failed").label("failed"),
                         func.count()
                         .filter(KbDocument.status.in_(INTERMEDIATE_STATUSES))
                         .label("in_progress"),

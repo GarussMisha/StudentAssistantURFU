@@ -139,9 +139,7 @@ def decode_cursor(value: str) -> Cursor:
 class ConversationService:
     """Операции над чатами в рамках одной async-сессии."""
 
-    def __init__(
-        self, session: AsyncSession, settings: Settings | None = None
-    ) -> None:
+    def __init__(self, session: AsyncSession, settings: Settings | None = None) -> None:
         self.session = session
         self.settings = settings or get_settings()
 
@@ -154,9 +152,7 @@ class ConversationService:
             raise ChatNotFound(chat_id)
         return chat
 
-    async def create_turn(
-        self, text: str, chat_id: int | None, *, user_id: int
-    ) -> Turn:
+    async def create_turn(self, text: str, chat_id: int | None, *, user_id: int) -> Turn:
         """Создать чат (если нужно) и пару «вопрос + no_reply» одной транзакцией."""
         max_messages = self.settings.CHAT_MAX_MESSAGES
         if max_messages < 2:
@@ -172,9 +168,7 @@ class ConversationService:
             await self.session.flush()
         else:
             chat = await self.session.scalar(
-                select(Chat)
-                .where(Chat.id == chat_id, Chat.user_id == user_id)
-                .with_for_update()
+                select(Chat).where(Chat.id == chat_id, Chat.user_id == user_id).with_for_update()
             )
             if chat is None:
                 raise ChatNotFound(chat_id)
@@ -211,18 +205,13 @@ class ConversationService:
         cursor: str | None = None,
     ) -> tuple[list[Chat], str | None]:
         """Чаты владельца с сообщениями, сначала самые свежие."""
-        stmt = select(Chat).where(
-            Chat.user_id == user_id, Chat.messages_count > 0
-        )
+        stmt = select(Chat).where(Chat.user_id == user_id, Chat.messages_count > 0)
         if cursor:
             position = decode_cursor(cursor)
             stmt = stmt.where(
-                tuple_(Chat.updated_at, Chat.id)
-                < tuple_(position.updated_at, position.chat_id)
+                tuple_(Chat.updated_at, Chat.id) < tuple_(position.updated_at, position.chat_id)
             )
-        stmt = stmt.order_by(Chat.updated_at.desc(), Chat.id.desc()).limit(
-            limit + 1
-        )
+        stmt = stmt.order_by(Chat.updated_at.desc(), Chat.id.desc()).limit(limit + 1)
         rows = list((await self.session.scalars(stmt)).all())
         has_more = len(rows) > limit
         page = rows[:limit]
@@ -285,19 +274,13 @@ class ConversationService:
         Возвращает число удалённых чатов, включая `0`.
         """
         chat_ids = list(
-            (
-                await self.session.scalars(
-                    select(Chat.id).where(Chat.user_id == user_id)
-                )
-            ).all()
+            (await self.session.scalars(select(Chat.id).where(Chat.user_id == user_id))).all()
         )
         if on_chat is not None:
             for chat_id in chat_ids:
                 on_chat(chat_id)
         if chat_ids:
-            await self.session.execute(
-                delete(Chat).where(Chat.user_id == user_id)
-            )
+            await self.session.execute(delete(Chat).where(Chat.user_id == user_id))
         await self.session.commit()
         return len(chat_ids)
 
@@ -316,11 +299,7 @@ class ConversationService:
         result: list[ChatMessage] = []
         for message in reversed(rows):
             if message.role == "assistant":
-                status = (
-                    message.status
-                    if message.status in {"no_reply", "stopped"}
-                    else "ok"
-                )
+                status = message.status if message.status in {"no_reply", "stopped"} else "ok"
             else:
                 status = "ok"
             result.append(

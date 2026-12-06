@@ -22,9 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
-requires_db = pytest.mark.skipif(
-    not TEST_DATABASE_URL, reason="TEST_DATABASE_URL не задан"
-)
+requires_db = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_URL не задан")
 
 
 @pytest.fixture
@@ -135,9 +133,7 @@ async def test_revoke_all_keeps_current_session(db):
         await service.create(user)
         await session.commit()
 
-        removed = await service.revoke_all(
-            user.id, except_session_id=first_row.id
-        )
+        removed = await service.revoke_all(user.id, except_session_id=first_row.id)
         assert removed == 2
         rows = (await session.scalars(select(UserSession))).all()
         assert [row.id for row in rows] == [first_row.id]
@@ -145,21 +141,15 @@ async def test_revoke_all_keeps_current_session(db):
 
 
 def test_cookie_flags_follow_settings():
-    settings = get_settings().model_copy(
-        update={"COOKIE_SECURE": True, "SESSION_TTL_DAYS": 7}
-    )
+    settings = get_settings().model_copy(update={"COOKIE_SECURE": True, "SESSION_TTL_DAYS": 7})
     response = Response()
 
     set_session_cookie(response, "raw", settings)
     set_csrf_cookie(response, "csrf", settings)
 
     headers = response.headers.getlist("set-cookie")
-    session_cookie = next(
-        header for header in headers if header.startswith("sa_session=")
-    )
-    csrf_cookie = next(
-        header for header in headers if header.startswith("csrf_token=")
-    )
+    session_cookie = next(header for header in headers if header.startswith("sa_session="))
+    csrf_cookie = next(header for header in headers if header.startswith("csrf_token="))
     assert "HttpOnly" in session_cookie
     assert "SameSite=lax" in session_cookie
     assert "Secure" in session_cookie

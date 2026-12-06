@@ -81,9 +81,7 @@ def test_markdown_output(capsys):
 
 
 def test_json_output(capsys):
-    code = main(
-        ["--json", "вопрос"], service_factory=_factory(FakeService(_result()))
-    )
+    code = main(["--json", "вопрос"], service_factory=_factory(FakeService(_result())))
 
     out = capsys.readouterr().out
     payload = json.loads(out)
@@ -94,9 +92,7 @@ def test_json_output(capsys):
 
 
 def test_ungrounded_is_still_success(capsys):
-    code = main(
-        ["вопрос"], service_factory=_factory(FakeService(_result("ungrounded")))
-    )
+    code = main(["вопрос"], service_factory=_factory(FakeService(_result("ungrounded"))))
 
     out = capsys.readouterr().out
     assert code == EXIT_OK
@@ -105,9 +101,7 @@ def test_ungrounded_is_still_success(capsys):
 
 
 def test_no_answer_is_still_success():
-    code = main(
-        ["вопрос"], service_factory=_factory(FakeService(_result("no_answer")))
-    )
+    code = main(["вопрос"], service_factory=_factory(FakeService(_result("no_answer"))))
 
     assert code == EXIT_OK
 

@@ -71,8 +71,7 @@ class EmbeddingClient:
                 )
             except httpx.HTTPError as exc:
                 raise EmbeddingError(
-                    f"не удалось получить эмбеддинги (батч {batch_number}): "
-                    f"{type(exc).__name__}"
+                    f"не удалось получить эмбеддинги (батч {batch_number}): {type(exc).__name__}"
                 ) from exc
 
             status = response.status_code
@@ -99,8 +98,7 @@ class EmbeddingClient:
             await _sleep(delay)
 
         raise EmbeddingError(
-            "не удалось получить эмбеддинги "
-            f"(батч {batch_number}): {last_error or 'ошибка'}"
+            f"не удалось получить эмбеддинги (батч {batch_number}): {last_error or 'ошибка'}"
         )
 
     async def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:

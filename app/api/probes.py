@@ -67,7 +67,5 @@ async def _probe(*, base_url: str, model: str, api_key: str) -> str:
         data = response.json().get("data") or []
     except ValueError:
         return "degraded"
-    identifiers = {
-        item.get("id") for item in data if isinstance(item, dict) and item.get("id")
-    }
+    identifiers = {item.get("id") for item in data if isinstance(item, dict) and item.get("id")}
     return "ok" if model in identifiers else "degraded"

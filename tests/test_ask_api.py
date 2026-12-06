@@ -108,9 +108,7 @@ def test_answer_with_history_passes_messages(monkeypatch, client):
         {"role": "assistant", "content": "Уникальный набор процессов."},
     ]
 
-    response = client.post(
-        "/api/ask", json={"text": "А что такое фаза?", "history": history}
-    )
+    response = client.post("/api/ask", json={"text": "А что такое фаза?", "history": history})
 
     assert response.status_code == 200
     assert service.questions == ["А что такое фаза?"]
@@ -133,9 +131,7 @@ def test_answer_with_history_passes_messages(monkeypatch, client):
 def test_invalid_history_returns_validation_error(monkeypatch, client, history):
     _patch(monkeypatch, FakeService(_result()))
 
-    response = client.post(
-        "/api/ask", json={"text": "вопрос", "history": history}
-    )
+    response = client.post("/api/ask", json={"text": "вопрос", "history": history})
 
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "validation_error"
@@ -145,9 +141,7 @@ def test_invalid_history_returns_validation_error(monkeypatch, client, history):
 def test_invalid_text_returns_validation_error(monkeypatch, client, text):
     _patch(monkeypatch, FakeService(_result()))
 
-    response = client.post(
-        "/api/ask", json={"text": text}, headers={"X-Request-ID": "req-42"}
-    )
+    response = client.post("/api/ask", json={"text": text}, headers={"X-Request-ID": "req-42"})
 
     assert response.status_code == 422
     body = response.json()

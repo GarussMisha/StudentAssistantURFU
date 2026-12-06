@@ -50,9 +50,7 @@ async def db() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
             chat = Chat(user_id=student.id, title=f"Чат {index}", messages_count=2)
             session.add(chat)
             await session.flush()
-            user_message = Message(
-                chat_id=chat.id, seq=1, role="user", content_md="вопрос"
-            )
+            user_message = Message(chat_id=chat.id, seq=1, role="user", content_md="вопрос")
             assistant = Message(
                 chat_id=chat.id,
                 seq=2,
@@ -62,11 +60,7 @@ async def db() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
             )
             session.add_all([user_message, assistant])
             await session.flush()
-            session.add(
-                MessageRating(
-                    message_id=assistant.id, user_id=student.id, value="like"
-                )
-            )
+            session.add(MessageRating(message_id=assistant.id, user_id=student.id, value="like"))
             chats.append(chat)
         foreign = Chat(user_id=other.id, title="Чужой", messages_count=2)
         session.add(foreign)

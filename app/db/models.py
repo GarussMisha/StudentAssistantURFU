@@ -64,9 +64,7 @@ class KbDocument(Base):
         ),
     )
 
-    id: Mapped[int] = mapped_column(
-        BigInteger, Identity(always=True), primary_key=True
-    )
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
     doc_key: Mapped[str] = mapped_column(String(120), nullable=False, unique=True)
     file: Mapped[str] = mapped_column(String(260), nullable=False, unique=True)
     title: Mapped[str] = mapped_column(String(300), nullable=False)
@@ -78,15 +76,9 @@ class KbDocument(Base):
     chunks_count: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
     )
-    source_mtime: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    indexed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    removed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    source_mtime: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    indexed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -110,23 +102,17 @@ class KbChunk(Base):
 
     __tablename__ = "kb_chunks"
     __table_args__ = (
-        UniqueConstraint(
-            "document_id", "chunk_index", name="uq_kb_chunks_doc_index"
-        ),
+        UniqueConstraint("document_id", "chunk_index", name="uq_kb_chunks_doc_index"),
         Index("ix_kb_chunks_doc", "document_id"),
     )
 
-    id: Mapped[int] = mapped_column(
-        BigInteger, Identity(always=True), primary_key=True
-    )
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
     document_id: Mapped[int] = mapped_column(
         BigInteger,
         ForeignKey("kb_documents.id", ondelete="CASCADE"),
         nullable=False,
     )
-    chunk_id: Mapped[UUID] = mapped_column(
-        Uuid(as_uuid=True), unique=True, nullable=False
-    )
+    chunk_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), unique=True, nullable=False)
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
     heading_path: Mapped[str] = mapped_column(Text, nullable=False)
     char_count: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -162,14 +148,10 @@ class User(Base):
 
     __tablename__ = "users"
 
-    id: Mapped[int] = mapped_column(
-        BigInteger, Identity(always=True), primary_key=True
-    )
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
     email: Mapped[str] = mapped_column(String(254), unique=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
-    consent_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False
-    )
+    consent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     consent_version: Mapped[str] = mapped_column(String(32), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -205,17 +187,13 @@ class UserSession(Base):
         Index("ix_sessions_expires", "expires_at"),
     )
 
-    id: Mapped[int] = mapped_column(
-        BigInteger, Identity(always=True), primary_key=True
-    )
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
     user_id: Mapped[int] = mapped_column(
         BigInteger,
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
     )
-    token_hash: Mapped[bytes] = mapped_column(
-        LargeBinary, unique=True, nullable=False
-    )
+    token_hash: Mapped[bytes] = mapped_column(LargeBinary, unique=True, nullable=False)
     csrf_token: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -223,9 +201,7 @@ class UserSession(Base):
     last_seen_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
-    expires_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False
-    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     user: Mapped[User] = relationship(back_populates="sessions")
 
@@ -234,13 +210,9 @@ class Chat(Base):
     """Чат пользователя; создаётся первым вопросом."""
 
     __tablename__ = "chats"
-    __table_args__ = (
-        Index("ix_chats_user_activity", "user_id", "updated_at", "id"),
-    )
+    __table_args__ = (Index("ix_chats_user_activity", "user_id", "updated_at", "id"),)
 
-    id: Mapped[int] = mapped_column(
-        BigInteger, Identity(always=True), primary_key=True
-    )
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
     user_id: Mapped[int] = mapped_column(
         BigInteger,
         ForeignKey("users.id", ondelete="CASCADE"),
@@ -290,9 +262,7 @@ class Message(Base):
         Index("ix_messages_chat_seq", "chat_id", "seq"),
     )
 
-    id: Mapped[int] = mapped_column(
-        BigInteger, Identity(always=True), primary_key=True
-    )
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
     chat_id: Mapped[int] = mapped_column(
         BigInteger,
         ForeignKey("chats.id", ondelete="CASCADE"),
@@ -338,9 +308,7 @@ class MessageRating(Base):
         Index("ix_ratings_user", "user_id"),
     )
 
-    id: Mapped[int] = mapped_column(
-        BigInteger, Identity(always=True), primary_key=True
-    )
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
     message_id: Mapped[int] = mapped_column(
         BigInteger,
         ForeignKey("messages.id", ondelete="CASCADE"),

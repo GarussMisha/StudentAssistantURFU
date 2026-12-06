@@ -51,8 +51,9 @@ def _clip_chunks(chunks: Sequence[RetrievedChunk], limit: int) -> list[Retrieved
     return [replace(chunk, text=chunk.text[:limit]) for chunk in chunks]
 
 
-def _tokens(system: str, question: str, history: Sequence[ChatMessage],
-            chunks: Sequence[RetrievedChunk]) -> int:
+def _tokens(
+    system: str, question: str, history: Sequence[ChatMessage], chunks: Sequence[RetrievedChunk]
+) -> int:
     """Токены точного grounded-промпта: системная часть плюс пользовательская."""
     user = build_grounded_user_prompt(question, chunks, history)
     return count_tokens(f"{system}\n\n{user}")
@@ -73,8 +74,7 @@ def fit_context(
     prepared_chunks = _clip_chunks(chunks, settings.CONTEXT_CHUNK_MAX_CHARS)
 
     while (
-        _tokens(system, question, prepared_history, prepared_chunks) > budget
-        and prepared_history
+        _tokens(system, question, prepared_history, prepared_chunks) > budget and prepared_history
     ):
         prepared_history.pop(0)
 

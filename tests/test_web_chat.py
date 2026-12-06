@@ -37,9 +37,7 @@ def _app():
         last_seen_at=datetime.now(UTC),
         expires_at=datetime.now(UTC),
     )
-    app.dependency_overrides[get_auth] = lambda: AuthContext(
-        user=user, session=session
-    )
+    app.dependency_overrides[get_auth] = lambda: AuthContext(user=user, session=session)
     return app
 
 

@@ -13,9 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
-requires_db = pytest.mark.skipif(
-    not TEST_DATABASE_URL, reason="TEST_DATABASE_URL не задан"
-)
+requires_db = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_URL не задан")
 
 
 @pytest.fixture
@@ -105,9 +103,7 @@ async def test_user_message_has_no_status(session: AsyncSession):
 async def test_assistant_message_requires_status(session: AsyncSession):
     user = await _user(session)
     chat = await _chat(session, user)
-    session.add(
-        Message(chat_id=chat.id, seq=1, role="assistant", content_md=None)
-    )
+    session.add(Message(chat_id=chat.id, seq=1, role="assistant", content_md=None))
 
     with pytest.raises(IntegrityError):
         await session.commit()

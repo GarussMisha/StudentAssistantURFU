@@ -84,9 +84,7 @@ class RetrievalService:
             raise RetrievalError("поиск по индексу недоступен") from exc
 
         chunks = [
-            _to_chunk(point)
-            for point in points
-            if point.payload and point.payload.get("text")
+            _to_chunk(point) for point in points if point.payload and point.payload.get("text")
         ]
         chunks.sort(key=lambda chunk: chunk.score, reverse=True)
         duration_ms = int((perf_counter() - started) * 1000)

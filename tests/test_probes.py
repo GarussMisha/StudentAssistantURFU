@@ -16,9 +16,7 @@ def clear_probe_cache():
 
 
 def _models(*identifiers: str) -> httpx.Response:
-    return httpx.Response(
-        200, json={"data": [{"id": identifier} for identifier in identifiers]}
-    )
+    return httpx.Response(200, json={"data": [{"id": identifier} for identifier in identifiers]})
 
 
 async def _probe():
