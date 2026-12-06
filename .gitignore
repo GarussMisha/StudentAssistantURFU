@@ -13,6 +13,7 @@ eval/reports/
 eval/runs/
 node_modules/
 dist/
+local_dir/
 .opencode
 .agents
 AGENTS.md
