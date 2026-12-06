@@ -17,16 +17,15 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from app.db.models import User, UserSession  # noqa: E402
+from app.db.session import get_sessionmaker  # noqa: E402
+from app.services.auth import normalize_email  # noqa: E402
+from app.services.passwords import hash_password  # noqa: E402
 from sqlalchemy import delete, select  # noqa: E402
 from sqlalchemy.ext.asyncio import (  # noqa: E402
     AsyncSession,
     async_sessionmaker,
 )
-
-from app.db.models import User, UserSession  # noqa: E402
-from app.db.session import get_sessionmaker  # noqa: E402
-from app.services.auth import normalize_email  # noqa: E402
-from app.services.passwords import hash_password  # noqa: E402
 
 EXIT_OK = 0
 EXIT_NOT_FOUND = 1
@@ -42,22 +41,16 @@ def generate_password(length: int = PASSWORD_LENGTH) -> str:
     return "".join(secrets.choice(ALPHABET) for _ in range(length))
 
 
-async def reset_password(
-    factory: async_sessionmaker[AsyncSession], email: str
-) -> str | None:
+async def reset_password(factory: async_sessionmaker[AsyncSession], email: str) -> str | None:
     """Сменить пароль и отозвать все сессии; `None`, если email не найден."""
     normalized = normalize_email(email)
     async with factory() as session:
-        user = await session.scalar(
-            select(User).where(User.email == normalized)
-        )
+        user = await session.scalar(select(User).where(User.email == normalized))
         if user is None:
             return None
         new_password = generate_password()
         user.password_hash = hash_password(new_password)
-        await session.execute(
-            delete(UserSession).where(UserSession.user_id == user.id)
-        )
+        await session.execute(delete(UserSession).where(UserSession.user_id == user.id))
         await session.commit()
         return new_password
 

@@ -41,9 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Ответ на вопрос по проиндексированной базе знаний",
     )
     parser.add_argument("question", help="вопрос пользователя")
-    parser.add_argument(
-        "--json", action="store_true", help="вывести RagResult в JSON"
-    )
+    parser.add_argument("--json", action="store_true", help="вывести RagResult в JSON")
     return parser
 
 
@@ -53,9 +51,7 @@ def format_answer(result: RagResult) -> str:
     if result.sources:
         lines.extend(["", "**Источники:**", ""])
         for source in result.sources:
-            lines.append(
-                f"{source.source_no}. {source.document_title} — {source.heading_path}"
-            )
+            lines.append(f"{source.source_no}. {source.document_title} — {source.heading_path}")
     return "\n".join(lines)
 
 
