@@ -47,7 +47,9 @@ class Settings(BaseSettings):
 
     # ==== Retrieval и генерация ====
     RETRIEVAL_TOP_K: int = 10
-    RETRIEVAL_SCORE_THRESHOLD: float = 0.65
+    # Калибровка 2026-12-06 (OQ-05-01): max top-1 ungrounded 0.503, нужные
+    # grounded-чанки ≥ 0.534. Значение переопределяется в `.env`.
+    RETRIEVAL_SCORE_THRESHOLD: float = 0.52
     CONTEXT_TOKEN_BUDGET: int = 26000
     CONTEXT_CHUNK_MAX_CHARS: int = 1500
     HISTORY_MESSAGES: int = 6
