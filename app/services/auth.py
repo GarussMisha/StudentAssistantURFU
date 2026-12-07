@@ -9,6 +9,7 @@ import re
 from datetime import UTC, datetime
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
@@ -144,7 +145,11 @@ class AuthService:
             consent_version=self.settings.CONSENT_VERSION,
         )
         self.session.add(user)
-        await self.session.flush()
+        try:
+            await self.session.flush()
+        except IntegrityError:
+            await self.session.rollback()
+            raise RegistrationError({"email": _MESSAGES["email_taken"]}) from None
         raw_token, row = await self.sessions.create(user)
         await self.session.commit()
         return user, raw_token, row

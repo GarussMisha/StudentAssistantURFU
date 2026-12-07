@@ -64,6 +64,34 @@ async def test_register_rejects_duplicate_email_in_other_case(db_factory):
         assert "email" in error.value.fields
 
 
+async def test_register_maps_unique_race_to_field_error(db_factory, monkeypatch):
+    async with db_factory() as setup_session:
+        await _service(setup_session).register(
+            email="student@urfu.ru",
+            password="пароль123",
+            password_confirm="пароль123",
+            consent=True,
+        )
+
+    async with db_factory() as session:
+        service = _service(session)
+
+        async def _no_user(_email: str):
+            return None
+
+        monkeypatch.setattr(service, "_find_user", _no_user)
+
+        with pytest.raises(RegistrationError) as error:
+            await service.register(
+                email="STUDENT@urfu.ru",
+                password="пароль123",
+                password_confirm="пароль123",
+                consent=True,
+            )
+
+        assert "email" in error.value.fields
+
+
 async def test_register_validates_fields(db_factory):
     async with db_factory() as session:
         service = _service(session)

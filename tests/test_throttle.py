@@ -46,3 +46,23 @@ def test_other_email_or_ip_is_not_blocked():
 
     assert throttle.retry_after("other@urfu.ru", "127.0.0.1", now=now + 5) is None
     assert throttle.retry_after("user@urfu.ru", "10.0.0.2", now=now + 5) is None
+
+
+def test_sweep_drops_expired_keys():
+    throttle = LoginThrottle()
+    throttle.register_failure("old@urfu.ru", "127.0.0.1", now=0.0)
+    throttle.register_failure("new@urfu.ru", "127.0.0.1", now=1000.0)
+
+    assert ("old@urfu.ru", "127.0.0.1") not in throttle._failures
+    assert ("new@urfu.ru", "127.0.0.1") in throttle._failures
+
+
+def test_max_keys_evicts_oldest():
+    throttle = LoginThrottle(max_keys=2)
+    throttle.register_failure("first@urfu.ru", "127.0.0.1", now=1.0)
+    throttle.register_failure("second@urfu.ru", "127.0.0.1", now=2.0)
+    throttle.register_failure("third@urfu.ru", "127.0.0.1", now=3.0)
+
+    assert len(throttle._failures) == 2
+    assert ("first@urfu.ru", "127.0.0.1") not in throttle._failures
+    assert ("third@urfu.ru", "127.0.0.1") in throttle._failures
