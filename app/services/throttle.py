@@ -91,6 +91,8 @@ class LoginThrottle(_SlidingWindow):
         return None
 
     def _sweep(self, now: float) -> None:
+        if now < self._next_sweep:
+            return
         super()._sweep(now)
         for key, until in list(self._blocked.items()):
             if until <= now:
