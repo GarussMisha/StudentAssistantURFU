@@ -158,14 +158,25 @@ def merge_chunks(
     *,
     limit: int,
 ) -> list[RetrievedChunk]:
-    """Слить выдачи по `chunk_id`, оставив максимальный score (05 FR-4)."""
+    """Слить выдачи по `chunk_id`: максимальный dense-score и ранг RRF (05 FR-4)."""
     best: dict[str, RetrievedChunk] = {}
+    ranks: dict[str, float] = {}
     for chunk in (*first, *second):
+        ranks[chunk.chunk_id] = max(ranks.get(chunk.chunk_id, 0.0), chunk.rank_score)
         current = best.get(chunk.chunk_id)
         if current is None or chunk.score > current.score:
             best[chunk.chunk_id] = chunk
-    ordered = sorted(best.values(), key=lambda chunk: chunk.score, reverse=True)
+    ordered = sorted(
+        best.values(),
+        key=lambda chunk: (ranks.get(chunk.chunk_id, chunk.rank_score), chunk.score),
+        reverse=True,
+    )
     return ordered[:limit]
+
+
+def _top_score(chunks: Sequence[RetrievedChunk]) -> float | None:
+    """Лучшая dense-близость в контексте (порог сохраняет смысл при RRF-порядке)."""
+    return max((chunk.score for chunk in chunks), default=None)
 
 
 class RagService:
@@ -250,7 +261,7 @@ class RagService:
             attempts=attempts,
             rewrite_used=rewrite_used,
             chunks_in_context=len(prepared.chunks) if prepared else 0,
-            top_score=chunks[0].score if chunks else None,
+            top_score=_top_score(chunks),
             tokens_in=tokens_in,
             duration_ms=duration_ms,
             model=self.llm.model_name,
@@ -326,7 +337,7 @@ class RagService:
             attempts=attempts,
             rewrite_used=rewrite_used,
             chunks_in_context=len(prepared.chunks) if prepared else 0,
-            top_score=chunks[0].score if chunks else None,
+            top_score=_top_score(chunks),
             tokens_in=tokens_in,
             duration_ms=int((perf_counter() - started) * 1000),
             model=self.llm.model_name,

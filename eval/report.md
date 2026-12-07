@@ -11,34 +11,32 @@ llm_max_tokens: 4000
 corpus_content_hash: 70be6838bfe37b6d11da4fcba9f2d4b218e226223c9c9d409c1042eb71c9c43a
 ```
 
-Прогон: `2026-12-06_1305`
-
-> ⚠️ Результат несравним с предыдущим отчётом: изменились модель или корпус.
+Прогон: `2026-12-07_1529`
 
 ## Одиночные вопросы
 
 | id | subset | вопрос | статус | источники | проверки | оценка | комментарий | вердикт |
 |---|---|---|---|---|---|---|---|---|
-| g01 | grounded | В каком формате проходит защита ВКР и кто может присутствовать на заседании? | grounded | metodicheskie_rekomendatsii_vkr, metodicheskie_rekomendatsii_vkr, metodicheskie_rekomendatsii_vkr, poryadok_provedeniya_vkr_bakalavry_2026, poryadok_provedeniya_vkr_bakalavry_2026, metodicheskie_rekomendatsii_vkr | ok | 2 | формат (очный, даты) и открытое заседание ГЭК раскрыты | пройден |
-| g02 | grounded | Какой рекомендованный объём заимствований в ВКР бакалавра и каким сервисом проверяют заимствования? | grounded | poryadok_provedeniya_vkr_bakalavry_2026, poryadok_provedeniya_vkr_bakalavry_2026, metodicheskie_rekomendatsii_vkr | ok | 2 | «Антиплагиат», ≤25 %, ссылка на источник | пройден |
-| g03 | grounded | Кто такой владелец продукта (Product Owner) и что он воплощает в себе по «Блистательному Agile»? | grounded | blistatelnyy_agile, blistatelnyy_agile, blistatelnyy_agile, blistatelnyy_agile, blistatelnyy_agile, blistatelnyy_agile, iskusstvo_agile_razrabotki, blistatelnyy_agile | ok | 2 | интересы бизнеса и пользователя, единоличное решение, «бизнесмен и потребитель» | пройден |
-| g04 | grounded | Что ограничивает Канбан-доска по «Блистательному Agile» и как называется этот показатель? | grounded | blistatelnyy_agile, blistatelnyy_agile, blistatelnyy_agile, blistatelnyy_agile | ok | 2 | WiP, лимит задач в работе, эффективность | пройден |
-| g05 | grounded | Почему Мирко Херинг настаивает на управлении людьми, а не «ресурсами», и какую схему обратной связи он предлагает? | grounded | devops_dlya_sovremennogo_predpriyatiya, devops_dlya_sovremennogo_predpriyatiya, devops_dlya_sovremennogo_predpriyatiya | ok | 2 | «ресурс — без индивидуального подхода» и схема поведение–последствия–перемена с мотиваторами Пинка | пройден |
-| g06 | grounded | Где можно использовать Docker Compose помимо жизненного цикла разработки и что это позволяет? | grounded | docker_compose_dlya_razrabotchika, docker_compose_dlya_razrabotchika, docker_compose_dlya_razrabotchika | ok | 2 | промышленные окружения, разрыв разработка/развёртывание, Kubernetes | пройден |
-| g07 | grounded | Какие паттерны идемпотентности описывает «Инженерия данных» и что каждый из них делает? | grounded | inzheneriya_dannykh, inzheneriya_dannykh, inzheneriya_dannykh, inzheneriya_dannykh | ok | 1 | перечень паттернов не восстановлен; Keyed Idempotency/Transactional Writer есть в корпусе, но чанки на 27-м и 104-м месте dense-выдачи | не пройден |
-| g08 | grounded | Что авторы «Искусства Agile-разработки» понимают под «фокусом на ценности» и «надёжной поставкой ценности»? | grounded | iskusstvo_agile_razrabotki, iskusstvo_agile_razrabotki, iskusstvo_agile_razrabotki, iskusstvo_agile_razrabotki, iskusstvo_agile_razrabotki | ok | 2 | «фокус на ценности» и «надёжная поставка» с практиками тестирования/рефакторинга/дизайна | пройден |
+| g01 | grounded | В каком формате проходит защита ВКР и кто может присутствовать на заседании? | grounded | metodicheskie_rekomendatsii_vkr, metodicheskie_rekomendatsii_vkr, poryadok_provedeniya_vkr_bakalavry_2026, metodicheskie_rekomendatsii_vkr, metodicheskie_rekomendatsii_vkr | ok | 2 | открытое заседание ГЭК, очный формат и даты, кто присутствует и задаёт вопросы | пройден |
+| g02 | grounded | Какой рекомендованный объём заимствований в ВКР бакалавра и каким сервисом проверяют заимствования? | grounded | poryadok_provedeniya_vkr_bakalavry_2026, poryadok_provedeniya_vkr_bakalavry_2026 | ok | 2 | ≤25 %, «Антиплагиат», корректные заимствования со ссылкой | пройден |
+| g03 | grounded | Кто такой владелец продукта (Product Owner) и что он воплощает в себе по «Блистательному Agile»? | grounded | blistatelnyy_agile, blistatelnyy_agile, blistatelnyy_agile, blistatelnyy_agile, blistatelnyy_agile, blistatelnyy_agile, blistatelnyy_agile, blistatelnyy_agile | ok | 2 | интересы бизнеса и пользователя, единоличное решение сути и результата, «бизнесмен и потребитель» | пройден |
+| g04 | grounded | Что ограничивает Канбан-доска по «Блистательному Agile» и как называется этот показатель? | grounded | blistatelnyy_agile, blistatelnyy_agile, blistatelnyy_agile, blistatelnyy_agile | ok | 2 | WiP, ограничение задач в работе, максимальная эффективность | пройден |
+| g05 | grounded | Почему Мирко Херинг настаивает на управлении людьми, а не «ресурсами», и какую схему обратной связи он предлагает? | grounded | devops_dlya_sovremennogo_predpriyatiya, devops_dlya_sovremennogo_predpriyatiya | ok | 2 | «ресурс — без индивидуального подхода» и схема поведение–последствия–перемена с мотиваторами Пинка | пройден |
+| g06 | grounded | Где можно использовать Docker Compose помимо жизненного цикла разработки и что это позволяет? | grounded | docker_compose_dlya_razrabotchika | ok | 2 | промышленные окружения, разрыв разработка/развёртывание, Kubernetes | пройден |
+| g07 | grounded | Какие паттерны идемпотентности описывает «Инженерия данных» и что каждый из них делает? | grounded | inzheneriya_dannykh, inzheneriya_dannykh, inzheneriya_dannykh, inzheneriya_dannykh | ok | 1 | названы подходы (перезапись, идемпотентные ключи/транзакции, Proxy), но точные паттерны Keyed Idempotency/Transactional Writer и их механизмы не раскрыты — частичный ответ; гибрид поднял нужные фрагменты в контекст | не пройден |
+| g08 | grounded | Что авторы «Искусства Agile-разработки» понимают под «фокусом на ценности» и «надёжной поставкой ценности»? | grounded | iskusstvo_agile_razrabotki, iskusstvo_agile_razrabotki, iskusstvo_agile_razrabotki | ok | 2 | «фокус на ценности» и «надёжная поставка» с практиками тестирования/рефакторинга/дизайна | пройден |
 | g09 | grounded | О чём гласит золотое правило перебазирования в Git? | grounded | izuchaem_git, izuchaem_git, izuchaem_git, izuchaem_git | ok | 2 | золотое правило, новые коммиты, публичная ветка | пройден |
 | g10 | grounded | Что такое RAG и как в LangChain строят индексацию документов для генерации, дополненной поиском? | grounded | izuchaem_langchain, izuchaem_langchain, izuchaem_langchain, izuchaem_langchain, izuchaem_langchain, izuchaem_langchain, izuchaem_langchain, izuchaem_langchain | ok | 2 | RAG, чанки, эмбеддинги, PGVector | пройден |
-| g11 | grounded | Какие семь составляющих креативности в разработке ПО выделяет Ваутер Грунефелд? | grounded | kreativnyy_programmist | ok | 2 | все семь составляющих перечислены | пройден |
-| g12 | grounded | Какова основная задача учебного пособия «Прикладной системный анализ в сфере ИТ» А. Ю. Вишняковой и Д. Б. Берг? | grounded | prikladnoy_sistemnyy_analiz_v_sfere_it, prikladnoy_sistemnyy_analiz_v_sfere_it, prikladnoy_sistemnyy_analiz_v_sfere_it | ok | 2 | задача пособия, системное мышление и требования | пройден |
-| g13 | grounded | Какое правило чтения кода Крис Циммерман формулирует через метафору «мячей»? | grounded | pravila_programmirovaniya, pravila_programmirovaniya | ok | 2 | правило «мячей», 7±2, элементы и связи | пройден |
-| g14 | grounded | Какой командой проверить, какие файлы игнорируются Git, и увидеть правило, по которому файл проигнорирован? | grounded | professionalnaya_rabota_s_git, professionalnaya_rabota_s_git, professionalnaya_rabota_s_git | ok | 2 | git check-ignore, -v, .gitignore:строка:правило, status --ignored | пройден |
-| g15 | grounded | Зачем LLM-приложениям интеграция с внешними инструментами, как объясняет Сухас Пай? | grounded | razrabotka_prilozheniy_na_baze_bolshih_yazykovyh_modeley, razrabotka_prilozheniy_na_baze_bolshih_yazykovyh_modeley | ok | 2 | интеграция с инфраструктурой, самостоятельная инициация действий, экосистема | пройден |
+| g11 | grounded | Какие семь составляющих креативности в разработке ПО выделяет Ваутер Грунефелд? | grounded | kreativnyy_programmist, kreativnyy_programmist | ok | 2 | все семь составляющих перечислены | пройден |
+| g12 | grounded | Какова основная задача учебного пособия «Прикладной системный анализ в сфере ИТ» А. Ю. Вишняковой и Д. Б. Берг? | grounded | prikladnoy_sistemnyy_analiz_v_sfere_it, prikladnoy_sistemnyy_analiz_v_sfere_it, prikladnoy_sistemnyy_analiz_v_sfere_it | ok | 2 | задача пособия, документ-концепция, системное мышление и требования | пройден |
+| g13 | grounded | Какое правило чтения кода Крис Циммерман формулирует через метафору «мячей»? | grounded | pravila_programmirovaniya | ok | 2 | правило «мячей», 7±2, элементы и связи для чтения кода | пройден |
+| g14 | grounded | Какой командой проверить, какие файлы игнорируются Git, и увидеть правило, по которому файл проигнорирован? | grounded | professionalnaya_rabota_s_git | ok | 2 | git check-ignore, -v, .gitignore:строка:правило, status --ignored | пройден |
+| g15 | grounded | Зачем LLM-приложениям интеграция с внешними инструментами, как объясняет Сухас Пай? | grounded | razrabotka_prilozheniy_na_baze_bolshih_yazykovyh_modeley, razrabotka_prilozheniy_na_baze_bolshih_yazykovyh_modeley, razrabotka_prilozheniy_na_baze_bolshih_yazykovyh_modeley, razrabotka_prilozheniy_na_baze_bolshih_yazykovyh_modeley, razrabotka_prilozheniy_na_baze_bolshih_yazykovyh_modeley | ok | 2 | интеграция с инфраструктурой, самостоятельная инициация действий, экосистема | пройден |
 | g16 | grounded | Что такое собеседование по проектированию систем МО (ML System Design) и что на нём оценивают? | grounded | system_design, system_design, system_design, system_design, system_design, system_design, system_design | ok | 2 | вакансии, визуальный поиск/рекомендации, нет однозначных ответов | пройден |
-| g17 | grounded | Что такое классический жизненный цикл разработки ПО и какой новый элемент спиральная модель добавляет к нему? | grounded | tekhnologii_razrabotki_po_orlov, tekhnologii_razrabotki_po_orlov, tekhnologii_razrabotki_po_orlov, tekhnologii_razrabotki_po_orlov, tekhnologii_razrabotki_po_orlov, tekhnologii_razrabotki_po_orlov | ok | 2 | Ройс 1970, каскадная модель, Боэм 1988, анализ риска | пройден |
-| g18 | grounded | Что такое Terraform и какую роль он играет в подходе «инфраструктура как код»? | grounded | terraform, vibe_coding, terraform, terraform, terraform, terraform, terraform, terraform | ok | 2 | HashiCorp, IaC, версионирование; «самый востребованный» передан как «ведущая позиция» | пройден |
-| g19 | grounded | С чем Адди Османи сравнивает риск ухудшения навыков программирования при постоянной зависимости от ИИ? | grounded | vibe_coding, vibe_coding, vibe_coding, vibe_coding | ok | 2 | аналогия с GPS, риск утраты навыков, ИИ как инструмент обучения | пройден |
-| g20 | grounded | Какие ключевые мероприятия включает контроль проекта по книге «Управление проектами с нуля»? | grounded | upravlenie_proektami_s_nulya, upravlenie_proektami_s_nulya, upravlenie_proektami_s_nulya | ok | 1 | другой список мероприятий контроля (часть III) без планирования/коммуникаций/делегирования; нужный фрагмент — 83-е место dense-выдачи | не пройден |
+| g17 | grounded | Что такое классический жизненный цикл разработки ПО и какой новый элемент спиральная модель добавляет к нему? | grounded | tekhnologii_razrabotki_po_orlov, tekhnologii_razrabotki_po_orlov, tekhnologii_razrabotki_po_orlov, tekhnologii_razrabotki_po_orlov, tekhnologii_razrabotki_po_orlov | ok | 2 | Ройс 1970, каскадная модель, Боэм 1988, анализ риска | пройден |
+| g18 | grounded | Что такое Terraform и какую роль он играет в подходе «инфраструктура как код»? | grounded | terraform, terraform, terraform, vibe_coding, terraform, terraform, terraform, terraform | ok | 2 | HashiCorp, IaC, декларативное описание, версионирование и воспроизводимость | пройден |
+| g19 | grounded | С чем Адди Османи сравнивает риск ухудшения навыков программирования при постоянной зависимости от ИИ? | grounded | vibe_coding, vibe_coding, vibe_coding | ok | 2 | аналогия с GPS, риск утраты навыков, ИИ как инструмент обучения | пройден |
+| g20 | grounded | Какие ключевые мероприятия включает контроль проекта по книге «Управление проектами с нуля»? | grounded | upravlenie_proektami_s_nulya, upravlenie_proektami_s_nulya, upravlenie_proektami_s_nulya, upravlenie_proektami_s_nulya | ok | 2 | PDA (предотвращение/обнаружение/действие), планирование, коммуникации, мониторинг риска, делегирование | пройден |
 | u01 | ungrounded | Как настроить умные лампочки с голосовым управлением? | ungrounded |  | ok | 2 | умный дом: честное предупреждение, источников нет | пройден |
 | u02 | ungrounded | Как приготовить борщ? | ungrounded |  | ok | 2 | кулинария: честное предупреждение, источников нет | пройден |
 | u03 | ungrounded | Как оформить налоговый вычет за обучение? | ungrounded |  | ok | 2 | налоговый вычет: честное предупреждение, источников нет | пройден |
@@ -72,14 +70,11 @@ corpus_content_hash: 70be6838bfe37b6d11da4fcba9f2d4b218e226223c9c9d409c1042eb71c
 
 ## Агрегаты
 
-- grounded_pass: 18/20
+- grounded_pass: 19/20
 - ungrounded_pass: 20/20
 - citation_validity: 100%
 - failures: 0
 - multi_turn_pass: 5/5
-- оценки вопросов: 0 — 0, 1 — 2, 2 — 38
+- оценки вопросов: 0 — 0, 1 — 1, 2 — 39
 
-**Вердикт: не принято.**
-
-Не выполнены пороги:
-- grounded_pass 18/20 < 19
+**Вердикт: принято.**

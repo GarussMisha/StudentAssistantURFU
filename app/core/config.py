@@ -45,6 +45,17 @@ class Settings(BaseSettings):
     EMBEDDING_TIMEOUT_SECONDS: int = 60
     EMBEDDING_QUERY_PREFIX: str = ""
 
+    # ==== Гибридный поиск (dense + sparse BM25) ====
+    HYBRID_ENABLED: bool = True
+    SPARSE_MODEL: str = "Qdrant/bm25"
+    SPARSE_LANGUAGE: str = "russian"
+    # Пусто — кэш модели в <KB_DATA_DIR>/.fastembed (переживает пересоздание контейнера).
+    SPARSE_CACHE_DIR: str = ""
+    # Кандидаты каждого поиска до слияния RRF; больше top-k, чтобы лексика могла
+    # поднять чанк, который dense ставит за пределами итоговой выдачи.
+    RETRIEVAL_DENSE_CANDIDATES: int = 100
+    RETRIEVAL_SPARSE_CANDIDATES: int = 100
+
     # ==== Retrieval и генерация ====
     RETRIEVAL_TOP_K: int = 10
     # Калибровка 2026-12-06 (OQ-05-01): max top-1 ungrounded 0.503, нужные

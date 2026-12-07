@@ -1,7 +1,8 @@
-"""Адаптер коллекции Qdrant: создание, upsert, удаление, прокрутка.
+"""Адаптер коллекции Qdrant: создание, upsert, удаление, прокрутка, поиск.
 
-Коллекция `kb_chunks`: `Cosine`, размерность из первого вектора,
-`on_disk_payload=true` (04 FR-8, FR-9).
+Коллекция `kb_chunks`: именованный dense-вектор `dense` (`Cosine`, размерность из
+первого вектора), именованный sparse-вектор `sparse` (BM25, `modifier=idf`) и
+`on_disk_payload=true` (04 FR-8, FR-9; гибридный поиск — add-hybrid-search).
 """
 
 from collections.abc import Iterable, Sequence
@@ -13,6 +14,8 @@ from qdrant_client.http import models as qmodels
 from app.core.config import get_settings
 
 DEFAULT_COLLECTION = "kb_chunks"
+DENSE_VECTOR = "dense"
+SPARSE_VECTOR = "sparse"
 
 # Лимит тела запроса Qdrant по умолчанию — 32 MB; точка с вектором 1024 измерения
 # занимает ~25 KB JSON, поэтому батчи режем с запасом до 8 MB (крупные документы
@@ -22,14 +25,23 @@ _FLOAT_JSON_BYTES = 24  # худший случай длины float в JSON (re
 
 
 class DimensionMismatchError(Exception):
-    """Размерность вектора не совпадает с существующей коллекцией (код 2)."""
+    """Размерность dense-вектора не совпадает с существующей коллекцией (код 2)."""
+
+
+class CollectionSchemaMismatchError(DimensionMismatchError):
+    """Коллекция не имеет нужной схемы dense+sparse (код 2)."""
 
 
 def _point_bytes(point: qmodels.PointStruct) -> int:
     """Оценка размера точки в JSON: вектор (~24 байта на float) + payload + id."""
     vector = point.vector
     if isinstance(vector, dict):
-        floats = sum(len(values) for values in vector.values() if isinstance(values, Sequence))
+        floats = 0
+        for values in vector.values():
+            if isinstance(values, qmodels.SparseVector):
+                floats += 2 * len(values.indices)  # индекс и вес
+            elif isinstance(values, Sequence):
+                floats += len(values)
     elif isinstance(vector, Sequence):
         floats = len(vector)
     else:
@@ -65,35 +77,64 @@ class QdrantIndex:
             await self._client.close()
 
     async def collection_dimension(self) -> int | None:
-        """Размерность существующей коллекции или `None`, если её нет."""
+        """Размерность dense-вектора существующей коллекции или `None`."""
         if not await self.client.collection_exists(self.collection):
             return None
         info = await self.client.get_collection(self.collection)
         vectors = info.config.params.vectors
         if isinstance(vectors, dict):
-            if not vectors:
+            dense = vectors.get(DENSE_VECTOR)
+            if dense is None:
                 return None
-            vectors = next(iter(vectors.values()))
+            return int(dense.size)
         return int(vectors.size)  # type: ignore[union-attr]
 
-    async def ensure_collection(self, vector_size: int) -> None:
-        """Создать коллекцию или проверить размерность существующей."""
-        current = await self.collection_dimension()
-        if current is None:
+    async def ensure_collection(self, vector_size: int, *, sparse: bool = False) -> None:
+        """Создать коллекцию или проверить схему dense (+ sparse) векторов."""
+        if not await self.client.collection_exists(self.collection):
+            sparse_config = (
+                {
+                    SPARSE_VECTOR: qmodels.SparseVectorParams(
+                        modifier=qmodels.Modifier.IDF,
+                    )
+                }
+                if sparse
+                else None
+            )
             await self.client.create_collection(
                 collection_name=self.collection,
-                vectors_config=qmodels.VectorParams(
-                    size=vector_size, distance=qmodels.Distance.COSINE
-                ),
+                vectors_config={
+                    DENSE_VECTOR: qmodels.VectorParams(
+                        size=vector_size, distance=qmodels.Distance.COSINE
+                    )
+                },
+                sparse_vectors_config=sparse_config,
                 on_disk_payload=True,
             )
             return
-        if current != vector_size:
+
+        info = await self.client.get_collection(self.collection)
+        vectors = info.config.params.vectors
+        dense = vectors.get(DENSE_VECTOR) if isinstance(vectors, dict) else None
+        if dense is None:
+            raise CollectionSchemaMismatchError(
+                f"коллекция {self.collection} создана без именованного вектора "
+                f"{DENSE_VECTOR!r}: пересоздайте коллекцию флагом --recreate-collection"
+            )
+        if int(dense.size) != vector_size:
             raise DimensionMismatchError(
-                f"размерность коллекции {self.collection} ({current}) не совпадает "
+                f"размерность коллекции {self.collection} ({dense.size}) не совпадает "
                 f"с размерностью нового вектора ({vector_size}): сменилась модель "
                 "эмбеддингов, пересоздайте коллекцию флагом --recreate-collection"
             )
+        if sparse:
+            sparse_vectors = info.config.params.sparse_vectors or {}
+            if SPARSE_VECTOR not in sparse_vectors:
+                raise CollectionSchemaMismatchError(
+                    f"коллекция {self.collection} создана без sparse-вектора "
+                    f"{SPARSE_VECTOR!r}: пересоздайте коллекцию флагом "
+                    "--recreate-collection"
+                )
 
     async def recreate_collection(self) -> None:
         """Удалить коллекцию (если есть); создастся при первом upsert."""
@@ -154,14 +195,34 @@ class QdrantIndex:
         limit: int,
         score_threshold: float | None = None,
     ) -> list[qmodels.ScoredPoint]:
-        """Поиск по коллекции; отсутствие коллекции даёт пустую выдачу."""
+        """Dense-поиск; отсутствие коллекции даёт пустую выдачу."""
         if not await self.client.collection_exists(self.collection):
             return []
         result = await self.client.query_points(
             collection_name=self.collection,
             query=list(vector),
+            using=DENSE_VECTOR,
             limit=limit,
             score_threshold=score_threshold,
+            with_payload=True,
+            with_vectors=False,
+        )
+        return list(result.points)
+
+    async def search_sparse(
+        self,
+        vector: qmodels.SparseVector,
+        *,
+        limit: int,
+    ) -> list[qmodels.ScoredPoint]:
+        """Sparse (BM25)-поиск; порог не применяется."""
+        if not await self.client.collection_exists(self.collection):
+            return []
+        result = await self.client.query_points(
+            collection_name=self.collection,
+            query=vector,
+            using=SPARSE_VECTOR,
+            limit=limit,
             with_payload=True,
             with_vectors=False,
         )

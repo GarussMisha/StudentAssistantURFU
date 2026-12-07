@@ -1,11 +1,11 @@
-"""Retrieval: порог, top-k, порядок и пустая коллекция."""
+"""Retrieval: dense-порог, top-k, RRF-слияние и пустая коллекция."""
 
 import os
 from types import SimpleNamespace
 
 import pytest
 from app.core.config import get_settings
-from app.rag.qdrant import QdrantIndex
+from app.rag.qdrant import DENSE_VECTOR, QdrantIndex
 from app.rag.retrieval import RetrievalError, RetrievalService
 from qdrant_client.http import models as qmodels
 
@@ -28,17 +28,42 @@ class FakeEmbedder:
         return self.vector
 
 
-class FakeIndex:
-    def __init__(self, points=None, error=None):
-        self.points = points or []
+class FakeSparseEmbedder:
+    def __init__(self, vector=None, error=None):
+        self.vector = vector or qmodels.SparseVector(indices=[1, 2], values=[1.0, 1.0])
         self.error = error
         self.calls = []
+
+    async def embed_query(self, text):
+        self.calls.append(text)
+        if self.error:
+            raise self.error
+        return self.vector
+
+    async def embed_documents(self, texts):
+        return [self.vector for _ in texts]
+
+
+class FakeIndex:
+    def __init__(self, points=None, error=None, sparse_points=None, sparse_error=None):
+        self.points = points or []
+        self.error = error
+        self.sparse_points = sparse_points or []
+        self.sparse_error = sparse_error
+        self.calls = []
+        self.sparse_calls = []
 
     async def search(self, vector, *, limit, score_threshold):
         self.calls.append({"vector": vector, "limit": limit, "score_threshold": score_threshold})
         if self.error:
             raise self.error
         return self.points
+
+    async def search_sparse(self, vector, *, limit):
+        self.sparse_calls.append({"vector": vector, "limit": limit})
+        if self.sparse_error:
+            raise self.sparse_error
+        return self.sparse_points
 
 
 def _point(chunk_id, score, text="текст", **payload):
@@ -55,9 +80,14 @@ def _point(chunk_id, score, text="текст", **payload):
     return SimpleNamespace(id=chunk_id, score=score, payload=base)
 
 
-def _service(index, embedder=None, **overrides):
+def _service(index, embedder=None, sparse_embedder=None, **overrides):
     settings = get_settings().model_copy(update=overrides)
-    return RetrievalService(embedder=embedder or FakeEmbedder(), index=index, settings=settings)
+    return RetrievalService(
+        embedder=embedder or FakeEmbedder(),
+        index=index,
+        settings=settings,
+        sparse_embedder=sparse_embedder or FakeSparseEmbedder(),
+    )
 
 
 async def test_search_maps_payload_and_sorts_by_score():
@@ -75,12 +105,16 @@ async def test_search_maps_payload_and_sorts_by_score():
     assert chunks[0].source_file == "doc.md"
 
 
-async def test_search_uses_limit_and_threshold_from_settings():
+async def test_search_uses_dense_limit_and_threshold_from_settings():
     index = FakeIndex()
 
-    await _service(index, RETRIEVAL_TOP_K=3, RETRIEVAL_SCORE_THRESHOLD=0.5).search("вопрос")
+    await _service(
+        index,
+        RETRIEVAL_DENSE_CANDIDATES=5,
+        RETRIEVAL_SCORE_THRESHOLD=0.5,
+    ).search("вопрос")
 
-    assert index.calls[0]["limit"] == 3
+    assert index.calls[0]["limit"] == 5
     assert index.calls[0]["score_threshold"] == 0.5
 
 
@@ -104,6 +138,68 @@ async def test_points_without_text_are_skipped():
     chunks = await _service(FakeIndex(points)).search("вопрос")
 
     assert [chunk.chunk_id for chunk in chunks] == ["b"]
+
+
+async def test_sparse_boosts_chunk_from_lower_dense_rank():
+    dense = [_point("a", 0.9), _point("b", 0.7)]
+    sparse = [_point("b", 4.2)]
+    index = FakeIndex(dense, sparse_points=sparse)
+
+    chunks = await _service(index).search("паттерны идемпотентности")
+
+    assert [chunk.chunk_id for chunk in chunks] == ["b", "a"]
+    assert chunks[0].score == 0.7  # absolute dense-score сохранён
+    assert chunks[0].rank_score > chunks[1].rank_score
+
+
+async def test_sparse_only_chunks_do_not_pass_dense_threshold():
+    dense = [_point("a", 0.9)]
+    sparse = [_point("z", 9.9)]
+    index = FakeIndex(dense, sparse_points=sparse)
+
+    chunks = await _service(index).search("вопрос")
+
+    assert [chunk.chunk_id for chunk in chunks] == ["a"]
+
+
+async def test_empty_dense_skips_sparse_search():
+    sparse_embedder = FakeSparseEmbedder()
+    index = FakeIndex()
+
+    chunks = await _service(index, sparse_embedder=sparse_embedder).search("вопрос")
+
+    assert chunks == []
+    assert sparse_embedder.calls == []
+    assert index.sparse_calls == []
+
+
+async def test_sparse_error_falls_back_to_dense_only(caplog):
+    import logging
+
+    index = FakeIndex([_point("a", 0.9)], sparse_error=RuntimeError("sparse down"))
+    service = _service(index)
+
+    with caplog.at_level(logging.WARNING):
+        chunks = await service.search("вопрос")
+
+    assert [chunk.chunk_id for chunk in chunks] == ["a"]
+    assert any("rag_sparse_unavailable" in record.getMessage() for record in caplog.records)
+
+
+async def test_sparse_search_uses_sparse_candidates_limit():
+    index = FakeIndex([_point("a", 0.9)])
+
+    await _service(index, RETRIEVAL_SPARSE_CANDIDATES=7).search("вопрос")
+
+    assert index.sparse_calls[0]["limit"] == 7
+
+
+async def test_hybrid_disabled_skips_sparse():
+    index = FakeIndex([_point("a", 0.9)])
+
+    await _service(index, HYBRID_ENABLED=False).search("вопрос")
+
+    assert index.sparse_calls == []
 
 
 async def test_logs_counts_without_question(caplog):
@@ -149,8 +245,24 @@ async def test_index_search_passes_options():
     assert result == [point]
     assert client.query_calls[0]["limit"] == 4
     assert client.query_calls[0]["score_threshold"] == 0.65
+    assert client.query_calls[0]["using"] == DENSE_VECTOR
     assert client.query_calls[0]["with_payload"] is True
     assert client.query_calls[0]["with_vectors"] is False
+
+
+async def test_index_sparse_search_passes_options():
+    point = _point("a", 4.2)
+    client = FakeQdrantClient(points=[point])
+    index = QdrantIndex(url="http://unused", collection="c", client=client)
+    vector = qmodels.SparseVector(indices=[1, 2], values=[1.0, 1.0])
+
+    result = await index.search_sparse(vector, limit=6)
+
+    assert result == [point]
+    assert client.query_calls[0]["limit"] == 6
+    assert client.query_calls[0]["using"] == "sparse"
+    assert client.query_calls[0]["query"] is vector
+    assert "score_threshold" not in client.query_calls[0]
 
 
 async def test_index_search_without_collection_skips_query():
@@ -177,12 +289,12 @@ async def test_search_real_collection(real_index):
         [
             qmodels.PointStruct(
                 id="11111111-1111-1111-1111-111111111111",
-                vector=[1.0, 0.0, 0.0],
+                vector={DENSE_VECTOR: [1.0, 0.0, 0.0]},
                 payload={"doc_key": "doc1", "text": "релевантный"},
             ),
             qmodels.PointStruct(
                 id="22222222-2222-2222-2222-222222222222",
-                vector=[0.0, 1.0, 0.0],
+                vector={DENSE_VECTOR: [0.0, 1.0, 0.0]},
                 payload={"doc_key": "doc2", "text": "нерелевантный"},
             ),
         ]

@@ -62,7 +62,9 @@ class FakeLLM:
         return self.responses.pop(0)
 
 
-def _chunk(index: int, score: float = 0.9, text: str | None = None) -> RetrievedChunk:
+def _chunk(
+    index: int, score: float = 0.9, text: str | None = None, rank_score: float = 0.0
+) -> RetrievedChunk:
     return RetrievedChunk(
         chunk_id=f"id-{index}",
         score=score,
@@ -72,6 +74,7 @@ def _chunk(index: int, score: float = 0.9, text: str | None = None) -> Retrieved
         heading_path=f"Документ {index} > Раздел",
         chunk_index=index,
         text=text if text is not None else f"текст фрагмента {index}",
+        rank_score=rank_score,
     )
 
 
@@ -126,6 +129,15 @@ async def test_grounded_answer_meta():
     assert result.meta.tokens_in > 0
     assert result.meta.model == "fake-model"
     assert result.meta.duration_ms >= 0
+
+
+async def test_grounded_answer_top_score_is_max_dense_with_hybrid_order():
+    chunks = [_chunk(1, score=0.6, rank_score=0.05), _chunk(2, score=0.9, rank_score=0.01)]
+    service, _, _ = _service(chunks, "Ответ [1].\nИСТОЧНИКИ: 1")
+
+    result = await service.ask("вопрос")
+
+    assert result.meta.top_score == 0.9
 
 
 async def test_empty_retrieval_answers_ungrounded():
@@ -389,6 +401,24 @@ def test_merge_chunks_keeps_max_score_and_limit():
     merged = merge_chunks(first, second, limit=2)
 
     assert [chunk.chunk_id for chunk in merged] == ["id-2", "id-1"]
+    assert merged[0].score == 0.9
+
+
+def test_merge_chunks_orders_by_hybrid_rank():
+    first = [_chunk(1, score=0.9, rank_score=0.01), _chunk(2, score=0.5, rank_score=0.03)]
+
+    merged = merge_chunks(first, [], limit=2)
+
+    assert [chunk.chunk_id for chunk in merged] == ["id-2", "id-1"]
+
+
+def test_merge_chunks_keeps_max_rank_across_attempts():
+    first = [_chunk(1, score=0.9, rank_score=0.01)]
+    second = [_chunk(1, score=0.8, rank_score=0.05), _chunk(2, score=0.6)]
+
+    merged = merge_chunks(first, second, limit=2)
+
+    assert [chunk.chunk_id for chunk in merged] == ["id-1", "id-2"]
     assert merged[0].score == 0.9
 
 

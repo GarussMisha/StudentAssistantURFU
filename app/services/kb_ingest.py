@@ -31,7 +31,13 @@ from app.rag.embeddings import EmbeddingClient, EmbeddingError
 from app.rag.manifest import Manifest, default_title, iter_documents, load_manifest
 from app.rag.payload import build_payload, embedding_input
 from app.rag.prepass import PrepassResult, run_prepass
-from app.rag.qdrant import DimensionMismatchError, QdrantIndex
+from app.rag.qdrant import (
+    DENSE_VECTOR,
+    SPARSE_VECTOR,
+    DimensionMismatchError,
+    QdrantIndex,
+)
+from app.rag.sparse import FastEmbedSparseEmbedder, SparseEmbedder, SparseEmbeddingError
 
 logger = structlog.get_logger(__name__)
 
@@ -146,12 +152,14 @@ class KbIngestService:
         session_factory: async_sessionmaker[AsyncSession] | None = None,
         index: QdrantIndex | None = None,
         embedder: Embedder | None = None,
+        sparse_embedder: SparseEmbedder | None = None,
         kb_dir: Path | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self.session_factory = session_factory or get_sessionmaker()
         self.index = index or QdrantIndex()
         self.embedder = embedder or EmbeddingClient()
+        self.sparse_embedder = sparse_embedder
         self.kb_dir = kb_dir or Path(self.settings.KB_DATA_DIR)
         self.raw_dir = self.kb_dir / "raw"
         self.md_dir = self.kb_dir / "md"
@@ -386,37 +394,52 @@ class KbIngestService:
             return self._finish(doc_key, "failed", reason=reason, started=started)
 
         await self._set_status(doc_key, "embedding")
+        texts = [embedding_input(chunk.heading_path, chunk.text) for chunk in chunks]
         try:
-            vectors = await self.embedder.embed_documents(
-                [embedding_input(chunk.heading_path, chunk.text) for chunk in chunks]
-            )
+            vectors = await self.embedder.embed_documents(texts)
         except EmbeddingError as exc:
             reason = str(exc)
             await self._set_status(doc_key, "failed", error=reason)
             return self._finish(doc_key, "failed", reason=reason, started=started)
 
+        sparse_vectors: list[qmodels.SparseVector] = []
+        if self.settings.HYBRID_ENABLED:
+            try:
+                sparse_vectors = await self._sparse().embed_documents(texts)
+            except SparseEmbeddingError as exc:
+                reason = str(exc)
+                await self._set_status(doc_key, "failed", error=reason)
+                return self._finish(doc_key, "failed", reason=reason, started=started)
+
         try:
-            await self.index.ensure_collection(len(vectors[0]))
+            await self.index.ensure_collection(
+                len(vectors[0]),
+                sparse=self.settings.HYBRID_ENABLED,
+            )
         except DimensionMismatchError as exc:
             await self._set_status(doc_key, "failed", error=str(exc))
             raise
 
-        points = [
-            qmodels.PointStruct(
-                id=str(chunk.chunk_id),
-                vector=vector,
-                payload=build_payload(
-                    doc_key=doc_key,
-                    document_title=title,
-                    material_type=material_type,
-                    heading_path=chunk.heading_path,
-                    chunk_index=chunk.chunk_index,
-                    text=chunk.text,
-                    source_file=source_file,
-                ),
+        points: list[qmodels.PointStruct] = []
+        for position, (chunk, vector) in enumerate(zip(chunks, vectors, strict=True)):
+            vectors_for_point: dict[str, Any] = {DENSE_VECTOR: vector}
+            if self.settings.HYBRID_ENABLED:
+                vectors_for_point[SPARSE_VECTOR] = sparse_vectors[position]
+            points.append(
+                qmodels.PointStruct(
+                    id=str(chunk.chunk_id),
+                    vector=vectors_for_point,
+                    payload=build_payload(
+                        doc_key=doc_key,
+                        document_title=title,
+                        material_type=material_type,
+                        heading_path=chunk.heading_path,
+                        chunk_index=chunk.chunk_index,
+                        text=chunk.text,
+                        source_file=source_file,
+                    ),
+                )
             )
-            for chunk, vector in zip(chunks, vectors, strict=True)
-        ]
 
         self._write_markdown(doc_key, markdown)
         await self.index.delete_doc(doc_key)
@@ -613,6 +636,11 @@ class KbIngestService:
         return ids.corpus_content_hash(items)
 
     # ==== Вспомогательное ====
+
+    def _sparse(self) -> SparseEmbedder:
+        if self.sparse_embedder is None:
+            self.sparse_embedder = FastEmbedSparseEmbedder(self.settings)
+        return self.sparse_embedder
 
     def _write_markdown(self, doc_key: str, markdown: str) -> None:
         self.md_dir.mkdir(parents=True, exist_ok=True)

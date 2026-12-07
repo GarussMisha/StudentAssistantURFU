@@ -9,8 +9,10 @@ import yaml
 from app.db.base import Base
 from app.db.models import KbChunk, KbDocument
 from app.db.session import normalize_database_url
-from app.rag.qdrant import QdrantIndex
+from app.rag.qdrant import DENSE_VECTOR, SPARSE_VECTOR, QdrantIndex
+from app.rag.sparse import SparseEmbeddingError
 from app.services.kb_ingest import KbIngestService
+from qdrant_client.http import models as qmodels
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -52,6 +54,25 @@ class FakeEmbedder:
             raise self.error
         self.texts.extend(texts)
         return [[0.1, 0.2, 0.3][: self.dimension] for _ in texts]
+
+
+class FakeSparseEmbedder:
+    """Детерминированные sparse-векторы и журнал вызовов."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+        self.texts: list[str] = []
+        self.error: Exception | None = None
+
+    async def embed_documents(self, texts):
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        self.texts.extend(texts)
+        return [qmodels.SparseVector(indices=[1, 2], values=[1.0, 1.0]) for _ in texts]
+
+    async def embed_query(self, text):
+        return qmodels.SparseVector(indices=[1], values=[1.0])
 
 
 @pytest.fixture
@@ -101,6 +122,7 @@ def service(kb: Path, factory, index: QdrantIndex, embedder: FakeEmbedder) -> Kb
         session_factory=factory,
         index=index,
         embedder=embedder,
+        sparse_embedder=FakeSparseEmbedder(),
         kb_dir=kb,
     )
 
@@ -138,6 +160,51 @@ async def test_full_run_indexes_documents(tmp_path, session_factory, index):
     assert await index.count_doc("a") == row.chunks_count
     assert (kb / "md" / "a.md").is_file()
     assert report.corpus_content_hash
+
+
+@requires_services
+async def test_points_contain_dense_and_sparse_vectors(tmp_path, session_factory, index):
+    kb = make_kb(tmp_path, {"a.md": LONG_TEXT})
+    await service(kb, session_factory, index, FakeEmbedder()).run()
+
+    points, _offset = await index.client.scroll(
+        collection_name=COLLECTION,
+        limit=1,
+        with_payload=False,
+        with_vectors=True,
+    )
+
+    assert points
+    vectors = points[0].vector
+    assert set(vectors) == {DENSE_VECTOR, SPARSE_VECTOR}
+    assert len(vectors[DENSE_VECTOR]) == 3
+    assert len(vectors[SPARSE_VECTOR].indices) == 2
+
+
+@requires_services
+async def test_sparse_failure_marks_document_failed(tmp_path, session_factory, index):
+    from app.core.config import get_settings
+
+    kb = make_kb(tmp_path, {"a.md": LONG_TEXT})
+    sparse = FakeSparseEmbedder()
+    sparse.error = SparseEmbeddingError("sparse-модель недоступна")
+    settings = get_settings().model_copy(
+        update={"KB_DATA_DIR": str(kb), "QDRANT_COLLECTION": COLLECTION}
+    )
+    ingest = KbIngestService(
+        settings=settings,
+        session_factory=session_factory,
+        index=index,
+        embedder=FakeEmbedder(),
+        sparse_embedder=sparse,
+        kb_dir=kb,
+    )
+
+    report = await ingest.run()
+
+    assert report.results[0].status == "failed"
+    assert (await get_document(session_factory, "a")).status == "failed"
+    assert await index.count_doc("a") == 0
 
 
 @requires_services

@@ -6,7 +6,12 @@
 
 from uuid import uuid4
 
-from app.rag.qdrant import MAX_UPSERT_BATCH_BYTES, QdrantIndex, _point_bytes
+from app.rag.qdrant import (
+    _FLOAT_JSON_BYTES,
+    MAX_UPSERT_BATCH_BYTES,
+    QdrantIndex,
+    _point_bytes,
+)
 from qdrant_client.http import models as qmodels
 
 
@@ -71,3 +76,20 @@ async def test_oversized_point_goes_alone():
     await _index(client).upsert([small, huge, small])
 
     assert [len(batch) for batch in client.batches] == [1, 1, 1]
+
+
+def test_point_bytes_counts_sparse_vector_entries():
+    payload = {"doc_key": "doc", "text": "x"}
+    dense_only = qmodels.PointStruct(
+        id=str(uuid4()), vector={"dense": [0.1, 0.2, 0.3]}, payload=payload
+    )
+    with_sparse = qmodels.PointStruct(
+        id=dense_only.id,
+        vector={
+            "dense": [0.1, 0.2, 0.3],
+            "sparse": qmodels.SparseVector(indices=[1, 2, 3], values=[1.0, 0.5, 0.25]),
+        },
+        payload=payload,
+    )
+
+    assert _point_bytes(with_sparse) - _point_bytes(dense_only) == 2 * 3 * _FLOAT_JSON_BYTES
