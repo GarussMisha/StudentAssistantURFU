@@ -41,15 +41,15 @@
   Рекомендация: нейтральный ответ («Если аккаунта нет — он будет создан») либо фиктивная argon2-работа на ветке «email занят»; при осознанном решении зафиксировать исключение в спеке.
   Сделано: change `harden-auth-abuse-protection` (архив `2026-12-07-harden-auth-abuse-protection`; коммиты `8379500`, `999c48e`) — явная ошибка сохранена (SEC-08), добавлена фиктивная Argon2-проверка и сценарий в спеке `user-accounts`.
 
-- [ ] **5. Топология сети обходит троттлинг** — `docker-compose.yml:37` (`ports: 8000:8000`), `Dockerfile:31` (uvicorn без `--proxy-headers`), `deploy/Caddyfile:3–5`
+- [x] **5. Топология сети обходит троттлинг** — `docker-compose.yml:37` (`ports: 8000:8000`), `Dockerfile:31` (uvicorn без `--proxy-headers`), `deploy/Caddyfile:3–5`
   Проблема: ключ троттлинга `(email, ip)`; порт 8000 опубликован напрямую мимо Caddy; за Caddy все клиенты делят один внутренний IP; глобального лимита по email нет. 443 открыт в compose, но TLS в Caddyfile нет.
   Рекомендация: не публиковать 8000 в prod-профиле; uvicorn с `--proxy-headers --forwarded-allow-ips=<caddy>`; отдельный счётчик неудач по email независимо от IP; убрать 443/caddy_data или добавить TLS-блок, когда появится домен.
-  Сделано: —
+  Сделано: change `harden-prod-topology-and-headers` (коммит `a8881ab`) — `docker-compose.prod.yml` снимает публикацию `app` и оставляет Caddy:80, uvicorn с `--proxy-headers --forwarded-allow-ips=*`; глобальный лимит 20/15 по email; 443 не публикуется до TLS.
 
-- [ ] **6. Нет заголовков безопасности** — `app/main.py:157–189`, `deploy/Caddyfile`
+- [x] **6. Нет заголовков безопасности** — `app/main.py:157–189`, `deploy/Caddyfile`
   Проблема: отсутствуют CSP, X-Frame-Options/frame-ancestors, X-Content-Type-Options, Referrer-Policy, HSTS — ни в middleware, ни в Caddy; страницы логина/профиля уязвимы к clickjacking.
   Рекомендация: middleware или Caddy-блок с `nosniff`, `X-Frame-Options: DENY`, минимальный CSP (`default-src 'self'` с учётом inline-скриптов SSE), `Referrer-Policy`; HSTS — вместе с TLS.
-  Сделано: —
+  Сделано: `a8881ab` — ASGI-middleware `app/core/security_headers.py` (nosniff, DENY, same-origin, строгий CSP, HSTS при HTTPS), подключён в `create_app`; проверено `curl` на `/health/live`, `/auth`, `/api/*` и тестами SSE.
 
 ### RAG-корректность
 
@@ -166,20 +166,20 @@
   Рекомендация: убрать `.replace`; при желании добавить тест с URL-encoded паролем.
   Сделано: —
 
-- [ ] **28. Непиннутые образы: `qdrant:latest`, `uv:latest`** — `docker-compose.yml:16`, `Dockerfile:7`
+- [x] **28. Непиннутые образы: `qdrant:latest`, `uv:latest`** — `docker-compose.yml:16`, `Dockerfile:7`
   Проблема: развёртывание невоспроизводимо; при этом `deploy.sh` не делает `docker compose pull` — версия на стенде «застывает» без механизма обновления.
   Рекомендация: зафиксировать мажорные теги (например `qdrant/qdrant:1.x`, `uv:X.Y.Z`) и обновлять осознанно.
-  Сделано: —
+  Сделано: `a8881ab` — `qdrant/qdrant:v1.19.1`, `ghcr.io/astral-sh/uv:0.13.13`; `deploy.sh` делает `docker compose pull --ignore-pull-failures postgres qdrant`.
 
-- [ ] **29. `.dockerignore` исключает все `*.md`, а pyproject ссылается на README** — `.dockerignore`, `pyproject.toml:5`
+- [x] **29. `.dockerignore` исключает все `*.md`, а pyproject ссылается на README** — `.dockerignore`, `pyproject.toml:5`
   Проблема: сейчас маскируется флагом `--no-install-project` (Dockerfile:19), но будущая сборка wheel/package-data сломается непрозрачно.
   Рекомендация: точечные исключения или `!README.md` вместо глобального правила.
-  Сделано: —
+  Сделано: `a8881ab` — `*.md` + `!README.md`; сборка контекста с `COPY README.md` проверена.
 
-- [ ] **30. Контейнер работает от root (нет `USER`)** — `Dockerfile`
+- [x] **30. Контейнер работает от root (нет `USER`)** — `Dockerfile`
   Проблема: сервис с сессиями и ПДн за Caddy запускается под root — классический hardening-пункт.
   Рекомендация: `useradd -r appuser` + `USER appuser` перед CMD (учесть права на `/data/kb`).
-  Сделано: —
+  Сделано: `a8881ab` — `appuser` с UID 1000, `USER appuser`; проверено `docker compose exec app id -u` → `1000`, `./eval` доступен на запись.
 
 - [ ] **31. `AGENTS.md` в `.gitignore` — свежие клоны теряют инструкции проекта** — `.gitignore:19` (проверено `git check-ignore`)
   Проблема: текущее состояние проекта и процессные правила живут только на одной машине.
