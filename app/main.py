@@ -121,15 +121,16 @@ async def _unhandled_exception_handler(request: Request, exc: Exception) -> JSON
     method = request.method
     route = request.url.path
     # ServerErrorMiddleware стоит снаружи user-middleware, поэтому заголовки
-    # безопасности проставляем здесь вручную.
+    # безопасности и X-Request-ID проставляем здесь вручную.
+    request_id = _request_id(request)
     headers = security_headers(request.url.scheme)
+    if request_id:
+        headers["X-Request-ID"] = request_id
     if _is_api(request):
-        request_id = _request_id(request)
         _error_logger.exception(
             "unhandled_error", route=route, method=method, request_id=request_id
         )
         request.state.error_code = "internal_error"
-        headers["X-Request-ID"] = request_id
         return JSONResponse(
             status_code=500,
             content={
@@ -141,9 +142,7 @@ async def _unhandled_exception_handler(request: Request, exc: Exception) -> JSON
             },
             headers=headers,
         )
-    _error_logger.exception(
-        "unhandled_error", route=route, method=method, request_id=_request_id(request)
-    )
+    _error_logger.exception("unhandled_error", route=route, method=method, request_id=request_id)
     return JSONResponse(
         status_code=500, content={"detail": "Internal Server Error"}, headers=headers
     )

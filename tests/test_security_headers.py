@@ -103,3 +103,4 @@ async def test_unhandled_exception_has_headers():
             response = await client.get(path)
             assert response.status_code == 500
             _assert_headers(response)
+            assert response.headers["x-request-id"]
