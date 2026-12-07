@@ -49,7 +49,7 @@
 - [x] **6. Нет заголовков безопасности** — `app/main.py:157–189`, `deploy/Caddyfile`
   Проблема: отсутствуют CSP, X-Frame-Options/frame-ancestors, X-Content-Type-Options, Referrer-Policy, HSTS — ни в middleware, ни в Caddy; страницы логина/профиля уязвимы к clickjacking.
   Рекомендация: middleware или Caddy-блок с `nosniff`, `X-Frame-Options: DENY`, минимальный CSP (`default-src 'self'` с учётом inline-скриптов SSE), `Referrer-Policy`; HSTS — вместе с TLS.
-  Сделано: `a8881ab` — ASGI-middleware `app/core/security_headers.py` (nosniff, DENY, same-origin, строгий CSP, HSTS при HTTPS), подключён в `create_app`; проверено `curl` на `/health/live`, `/auth`, `/api/*` и тестами SSE.
+  Сделано: `a8881ab`, `fe8befd` — ASGI-middleware `app/core/security_headers.py` (nosniff, DENY, same-origin, строгий CSP, HSTS при HTTPS), подключён в `create_app`; заголовки также добавлены в обработчик неперехваченных 500 (мимо middleware); проверено `curl` на `/health/live`, `/auth`, `/api/*` и тестами SSE/500.
 
 ### RAG-корректность
 
@@ -169,7 +169,7 @@
 - [x] **28. Непиннутые образы: `qdrant:latest`, `uv:latest`** — `docker-compose.yml:16`, `Dockerfile:7`
   Проблема: развёртывание невоспроизводимо; при этом `deploy.sh` не делает `docker compose pull` — версия на стенде «застывает» без механизма обновления.
   Рекомендация: зафиксировать мажорные теги (например `qdrant/qdrant:1.x`, `uv:X.Y.Z`) и обновлять осознанно.
-  Сделано: `a8881ab` — `qdrant/qdrant:v1.19.1`, `ghcr.io/astral-sh/uv:0.13.13`; `deploy.sh` делает `docker compose pull --ignore-pull-failures postgres qdrant`.
+  Сделано: `a8881ab`, `fe8befd` — `qdrant/qdrant:v1.19.1`, `ghcr.io/astral-sh/uv:0.13.13`; `deploy.sh` делает `docker compose pull postgres qdrant` и предупреждает, если registry недоступен (офлайн — локальные образы).
 
 - [x] **29. `.dockerignore` исключает все `*.md`, а pyproject ссылается на README** — `.dockerignore`, `pyproject.toml:5`
   Проблема: сейчас маскируется флагом `--no-install-project` (Dockerfile:19), но будущая сборка wheel/package-data сломается непрозрачно.
