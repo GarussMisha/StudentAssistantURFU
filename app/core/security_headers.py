@@ -36,10 +36,16 @@ class SecurityHeadersMiddleware:
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
-                for name, value in BASE_HEADERS.items():
+                for name, value in security_headers(scope.get("scheme", "http")).items():
                     headers.setdefault(name, value)
-                if scope.get("scheme") == "https":
-                    headers.setdefault("Strict-Transport-Security", STRICT_TRANSPORT_SECURITY)
             await send(message)
 
         await self.app(scope, receive, send_with_headers)
+
+
+def security_headers(scheme: str) -> dict[str, str]:
+    """Базовые заголовки; HSTS добавляется только для HTTPS."""
+    headers = dict(BASE_HEADERS)
+    if scheme == "https":
+        headers["Strict-Transport-Security"] = STRICT_TRANSPORT_SECURITY
+    return headers

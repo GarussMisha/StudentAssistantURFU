@@ -38,8 +38,13 @@ def _app() -> FastAPI:
     return app
 
 
-def _client(app: FastAPI, base_url: str = "http://test") -> httpx.AsyncClient:
-    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=base_url)
+def _client(
+    app: FastAPI, base_url: str = "http://test", *, raise_app_exceptions: bool = True
+) -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, raise_app_exceptions=raise_app_exceptions),
+        base_url=base_url,
+    )
 
 
 def _assert_headers(response: httpx.Response) -> None:
@@ -82,3 +87,19 @@ async def test_real_app_live_health_has_headers():
 
     assert response.status_code == 200
     _assert_headers(response)
+
+
+async def test_unhandled_exception_has_headers():
+    app = create_app()
+
+    async def boom() -> None:
+        raise RuntimeError("boom")
+
+    app.add_api_route("/boom", boom, methods=["GET"])
+    app.add_api_route("/api/boom", boom, methods=["GET"])
+
+    async with _client(app, raise_app_exceptions=False) as client:
+        for path in ("/boom", "/api/boom"):
+            response = await client.get(path)
+            assert response.status_code == 500
+            _assert_headers(response)

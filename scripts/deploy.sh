@@ -16,7 +16,9 @@ else
   echo "detached HEAD: git pull skipped (rollback by tag)"
 fi
 # Закреплённые образы подтягиваем осознанно; офлайн-сервер остаётся на локальных.
-docker compose pull --ignore-pull-failures postgres qdrant
+if ! docker compose pull postgres qdrant; then
+  echo "warning: не удалось обновить образы, используются локальные" >&2
+fi
 APP_VERSION="$VERSION" docker compose build --build-arg "APP_VERSION=$VERSION" app
 # Миграции падают до up -d: старая версия продолжает работать.
 docker compose run --rm migrate

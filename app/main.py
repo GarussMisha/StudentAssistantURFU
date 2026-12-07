@@ -29,7 +29,7 @@ from app.api.profile import router as profile_router
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.core.request_id import RequestIDMiddleware
-from app.core.security_headers import SecurityHeadersMiddleware
+from app.core.security_headers import SecurityHeadersMiddleware, security_headers
 from app.db.session import get_sessionmaker
 from app.services.session_cleanup import session_cleanup_loop, wait_stopped
 from app.web.router import BASE_DIR as WEB_DIR
@@ -120,12 +120,16 @@ async def _csrf_invalid_handler(request: Request, _exc: CsrfInvalid) -> JSONResp
 async def _unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     method = request.method
     route = request.url.path
+    # ServerErrorMiddleware стоит снаружи user-middleware, поэтому заголовки
+    # безопасности проставляем здесь вручную.
+    headers = security_headers(request.url.scheme)
     if _is_api(request):
         request_id = _request_id(request)
         _error_logger.exception(
             "unhandled_error", route=route, method=method, request_id=request_id
         )
         request.state.error_code = "internal_error"
+        headers["X-Request-ID"] = request_id
         return JSONResponse(
             status_code=500,
             content={
@@ -135,12 +139,14 @@ async def _unhandled_exception_handler(request: Request, exc: Exception) -> JSON
                     "details": {"request_id": request_id},
                 }
             },
-            headers={"X-Request-ID": request_id},
+            headers=headers,
         )
     _error_logger.exception(
         "unhandled_error", route=route, method=method, request_id=_request_id(request)
     )
-    return JSONResponse(status_code=500, content={"detail": "Internal Server Error"})
+    return JSONResponse(
+        status_code=500, content={"detail": "Internal Server Error"}, headers=headers
+    )
 
 
 @asynccontextmanager

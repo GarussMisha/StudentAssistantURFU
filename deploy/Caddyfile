@@ -1,6 +1,7 @@
 # Заготовка профиля prod: включается вместе с docker-compose.prod.yml при
 # наличии домена и TLS. Пока домена нет, наружу публикуется только 80;
-# блок 443 и TLS добавить одновременно с доменом.
+# блок 443 и TLS добавить одновременно с доменом, тогда же:
+#   header Strict-Transport-Security "max-age=31536000; includeSubDomains"
 :80 {
 	reverse_proxy app:8000
 }
