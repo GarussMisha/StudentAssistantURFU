@@ -81,6 +81,9 @@ async def test_auth_page_renders_forms_and_sets_csrf_cookie(db_factory):
     assert "garussm@gmail.com" in response.text
     assert 'name="csrf_token"' in response.text
     assert client.cookies.get(CSRF_COOKIE)
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["x-frame-options"] == "DENY"
+    assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
 
 
 async def test_register_creates_user_and_redirects(db_factory):

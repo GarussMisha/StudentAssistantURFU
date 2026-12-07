@@ -93,6 +93,9 @@ async def test_api_without_session_returns_401(db, method, path):
 
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "unauthorized"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["x-frame-options"] == "DENY"
+    assert "default-src 'self'" in response.headers["content-security-policy"]
 
 
 async def test_mutating_api_without_csrf_returns_403(db):

@@ -15,6 +15,8 @@ if git symbolic-ref -q HEAD >/dev/null; then
 else
   echo "detached HEAD: git pull skipped (rollback by tag)"
 fi
+# Закреплённые образы подтягиваем осознанно; офлайн-сервер остаётся на локальных.
+docker compose pull --ignore-pull-failures postgres qdrant
 APP_VERSION="$VERSION" docker compose build --build-arg "APP_VERSION=$VERSION" app
 # Миграции падают до up -d: старая версия продолжает работать.
 docker compose run --rm migrate

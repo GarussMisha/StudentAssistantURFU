@@ -236,6 +236,25 @@ async def test_locked_login_skips_password_and_does_not_extend_block(db_factory,
         assert after == before
 
 
+async def test_login_blocks_email_across_ips(db_factory):
+    async with db_factory() as session:
+        throttle = LoginThrottle(max_email_failures=2)
+        service = _service(session, throttle)
+        await service.register(
+            email="student@urfu.ru",
+            password="пароль123",
+            password_confirm="пароль123",
+            consent=True,
+        )
+
+        for ip in ("1.1.1.1", "2.2.2.2"):
+            with pytest.raises(InvalidCredentials):
+                await service.login(email="student@urfu.ru", password="неверный", ip=ip)
+
+        with pytest.raises(TooManyAttempts):
+            await service.login(email="student@urfu.ru", password="пароль123", ip="3.3.3.3")
+
+
 async def test_change_password_revokes_other_sessions_and_rotates_csrf(
     db_factory,
 ):

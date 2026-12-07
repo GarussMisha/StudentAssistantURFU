@@ -35,7 +35,7 @@
 - **LLM и эмбеддинги:** OpenAI-совместимый протокол; генерация — через LangChain, эмбеддинги — прямым `httpx`; текущий стенд — локальный сервер Strata (генерация) и LM Studio (эмбеддинги); другой совместимый сервис (локальная сеть, OpenRouter) — переключение только через `.env`
 - **Сбор документации:** markitdown + pymupdf4llm (PDF, DOCX → Markdown), таблицы — в HTML
 - **Веб-интерфейс:** Jinja2 + лёгкий JS + SSE (серверный рендеринг без сборки SPA)
-- **Безопасность:** Argon2id, HttpOnly-cookie, CSRF, защита входа от перебора
+- **Безопасность:** Argon2id, HttpOnly-cookie, CSRF, защита входа от перебора, CSP и заголовки безопасности
 - **Контейнеризация:** Docker + Docker Compose (+ Caddy как необязательный профиль при наличии домена)
 
 ## Архитектура
@@ -394,7 +394,7 @@ uv run python scripts/reset_password.py --email user@urfu.ru
 `scripts/deploy.sh` идемпотентен и запускается на сервере:
 
 ```bash
-./scripts/deploy.sh    # git pull → build с тегом коммита → миграции → up -d → healthcheck
+./scripts/deploy.sh    # git pull → pull образов → build с тегом коммита → миграции → up -d → healthcheck
 ```
 
 Скрипт останавливается до `up -d`, если миграция упала (старая версия продолжает
@@ -403,6 +403,21 @@ uv run python scripts/reset_password.py --email user@urfu.ru
 `git checkout <тег>` и повторный запуск скрипта. Индексация и eval в деплой не
 входят: `ingest.py`, `eval/run.py`, `eval/report.py` запускаются отдельно.
 Caddy-профиль `prod` при HTTP-доступе по IP не запускается.
+
+### Prod-профиль за Caddy (Docker Compose ≥ 2.24)
+
+Для запуска за обратным прокси используется override-файл: приложение перестаёт
+публиковать 8000, наружу смотрит только Caddy на 80.
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile prod up -d
+```
+
+`app` доступен только внутри compose-сети, а uvicorn доверяет `X-Forwarded-For`
+от Caddy (`--proxy-headers --forwarded-allow-ips=*`), поэтому троттлинг видит
+реальный IP клиента. Порт 443 не публикуется: TLS и HSTS включаются вместе с
+доменом. Для базового HTTP-стенда по IP команда `docker compose up -d` не
+меняется; тег `!override` требует Compose 2.24+.
 
 ### Локальная разработка (без Docker)
 
@@ -421,6 +436,9 @@ uv run uvicorn app.main:app --reload     # запуск приложения
   сессионная cookie передаются открытым текстом — это допустимо только для
   локальной сети и демонстрации. При появлении домена включается профиль
   `prod` с Caddy и `COOKIE_SECURE=true`.
+- **Контейнер не от root.** `app` работает от `appuser` (UID 1000). На Linux при
+  ручном запуске eval владелец смонтированного `./eval` должен совпадать с
+  UID 1000 или быть доступен на запись.
 - **Бэкапы PostgreSQL не настроены** — история и аккаунты невосстановимы при
   потере БД.
 - LLM и эмбеддинги зависят от доступности ПК с моделями в локальной сети.

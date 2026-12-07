@@ -17,6 +17,9 @@ WINDOW_SECONDS = 15 * 60
 BLOCK_SECONDS = 15 * 60
 MAX_KEYS = 10_000
 
+EMAIL_MAX_FAILURES = 20
+EMAIL_BLOCK_SECONDS = 15 * 60
+
 REGISTRATION_MAX_ATTEMPTS = 10
 REGISTRATION_WINDOW_SECONDS = 15 * 60
 
@@ -50,12 +53,15 @@ class _SlidingWindow:
 
     def _enforce_cap(self) -> None:
         """Держать число ключей в пределах `max_keys`, вытесняя самые старые."""
-        overflow = len(self._events) - self.max_keys
+        self._cap(self._events)
+
+    def _cap(self, store: dict[Hashable, deque[float]]) -> None:
+        overflow = len(store) - self.max_keys
         if overflow <= 0:
             return
-        oldest = sorted(self._events, key=lambda key: self._events[key][-1])[:overflow]
+        oldest = sorted(store, key=lambda key: store[key][-1])[:overflow]
         for key in oldest:
-            self._events.pop(key, None)
+            store.pop(key, None)
 
     def clear(self) -> None:
         """Сбросить все счётчики (тесты, перезапуск)."""
@@ -64,7 +70,7 @@ class _SlidingWindow:
 
 
 class LoginThrottle(_SlidingWindow):
-    """Счётчик неудачных попыток по паре `(email, ip)` и явная блокировка."""
+    """Счётчики неудач по паре `(email, ip)` и по email; явные блокировки."""
 
     def __init__(
         self,
@@ -72,12 +78,18 @@ class LoginThrottle(_SlidingWindow):
         max_failures: int = MAX_FAILURES,
         window_seconds: float = WINDOW_SECONDS,
         block_seconds: float = BLOCK_SECONDS,
+        max_email_failures: int = EMAIL_MAX_FAILURES,
+        email_block_seconds: float = EMAIL_BLOCK_SECONDS,
         max_keys: int = MAX_KEYS,
     ) -> None:
         super().__init__(window_seconds=window_seconds, max_keys=max_keys)
         self.max_failures = max_failures
         self.block_seconds = block_seconds
+        self.max_email_failures = max_email_failures
+        self.email_block_seconds = email_block_seconds
         self._blocked: dict[tuple[str, str], float] = {}
+        self._email_events: dict[str, deque[float]] = defaultdict(deque)
+        self._email_blocked: dict[str, float] = {}
 
     def _block_until(self, key: tuple[str, str], now: float) -> float | None:
         """Время конца блокировки или `None`; истёкшую блокировку снимает."""
@@ -90,6 +102,27 @@ class LoginThrottle(_SlidingWindow):
         self._events.pop(key, None)
         return None
 
+    def _email_block_until(self, email: str, now: float) -> float | None:
+        """Блокировка по email независимо от IP; истёкшую снимает."""
+        until = self._email_blocked.get(email)
+        if until is None:
+            return None
+        if now < until:
+            return until
+        self._email_blocked.pop(email, None)
+        self._email_events.pop(email, None)
+        return None
+
+    def _prune_email(self, email: str, now: float) -> deque[float]:
+        events = self._email_events[email]
+        threshold = now - self.window_seconds
+        while events and events[0] < threshold:
+            events.popleft()
+        if not events:
+            self._email_events.pop(email, None)
+            return deque()
+        return events
+
     def _sweep(self, now: float) -> None:
         if now < self._next_sweep:
             return
@@ -98,22 +131,35 @@ class LoginThrottle(_SlidingWindow):
             if until <= now:
                 self._blocked.pop(key, None)
                 self._events.pop(key, None)
+        for email, until in list(self._email_blocked.items()):
+            if until <= now:
+                self._email_blocked.pop(email, None)
+                self._email_events.pop(email, None)
+        for email in list(self._email_events):
+            self._prune_email(email, now)
 
     def _enforce_cap(self) -> None:
         super()._enforce_cap()
+        self._cap(self._email_events)
         for key in list(self._blocked):
             if key not in self._events:
                 self._blocked.pop(key, None)
+        for email in list(self._email_blocked):
+            if email not in self._email_events:
+                self._email_blocked.pop(email, None)
 
     def retry_after(self, email: str, ip: str, *, now: float | None = None) -> int | None:
         """Секунды до конца блокировки или `None`, если вход разрешён."""
         current = time.monotonic() if now is None else now
         self._sweep(current)
         key = (email, ip)
-        until = self._block_until(key, current)
-        if until is None:
+        pair_until = self._block_until(key, current)
+        email_until = self._email_block_until(email, current)
+        if pair_until is None and email_until is None:
             self._prune(key, current)
+            self._prune_email(email, current)
             return None
+        until = max(value for value in (pair_until, email_until) if value is not None)
         return max(1, math.ceil(until - current))
 
     def register_failure(self, email: str, ip: str, *, now: float | None = None) -> None:
@@ -121,26 +167,40 @@ class LoginThrottle(_SlidingWindow):
         current = time.monotonic() if now is None else now
         self._sweep(current)
         key = (email, ip)
-        if self._block_until(key, current) is not None:
+        if (
+            self._block_until(key, current) is not None
+            or self._email_block_until(email, current) is not None
+        ):
             return
         failures = self._prune(key, current)
         failures.append(current)
         while len(failures) > self.max_failures:
             failures.popleft()
         self._events[key] = failures
+        email_failures = self._prune_email(email, current)
+        email_failures.append(current)
+        while len(email_failures) > self.max_email_failures:
+            email_failures.popleft()
+        self._email_events[email] = email_failures
         if len(failures) >= self.max_failures:
             self._blocked[key] = current + self.block_seconds
+        if len(email_failures) >= self.max_email_failures:
+            self._email_blocked[email] = current + self.email_block_seconds
         self._enforce_cap()
 
     def reset(self, email: str, ip: str) -> None:
-        """Успешный вход очищает счётчик пары."""
+        """Успешный вход очищает счётчики пары и email."""
         key = (email, ip)
         self._blocked.pop(key, None)
         self._events.pop(key, None)
+        self._email_blocked.pop(email, None)
+        self._email_events.pop(email, None)
 
     def clear(self) -> None:
         super().clear()
         self._blocked.clear()
+        self._email_blocked.clear()
+        self._email_events.clear()
 
 
 class RegistrationThrottle(_SlidingWindow):

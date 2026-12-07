@@ -4,7 +4,7 @@ FROM python:3.14-slim
 
 ARG APP_VERSION=dev
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /uvx /bin/
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -24,7 +24,14 @@ COPY eval ./eval
 COPY alembic.ini ./
 COPY migrations ./migrations
 
+# Непривилегированный пользователь: UID 1000 совпадает с типичным владельцем
+# bind-mount ./eval на Linux; чтение ./data/kb доступно всем.
+RUN useradd --create-home --uid 1000 appuser \
+    && chown -R appuser:appuser /app
+
 ENV PATH="/app/.venv/bin:$PATH"
+
+USER appuser
 
 EXPOSE 8000
 

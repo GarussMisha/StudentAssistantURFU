@@ -47,6 +47,55 @@ def test_failure_during_block_does_not_extend_block():
     assert throttle.retry_after("user@urfu.ru", "127.0.0.1", now=1005.0) == before
 
 
+def test_email_limit_blocks_across_ips():
+    throttle = LoginThrottle(max_email_failures=3)
+    for attempt in range(3):
+        throttle.register_failure("user@urfu.ru", f"10.0.0.{attempt + 1}", now=1000.0 + attempt)
+
+    assert throttle.retry_after("user@urfu.ru", "10.0.0.9", now=1004.0) is not None
+    assert throttle.retry_after("other@urfu.ru", "10.0.0.9", now=1004.0) is None
+
+
+def test_email_block_expires_after_window():
+    throttle = LoginThrottle(max_email_failures=3)
+    for attempt in range(3):
+        throttle.register_failure("user@urfu.ru", f"10.0.0.{attempt + 1}", now=1000.0 + attempt)
+
+    assert throttle.retry_after("user@urfu.ru", "10.0.0.9", now=1903.0) is None
+
+
+def test_email_block_does_not_extend():
+    throttle = LoginThrottle(max_email_failures=3)
+    for attempt in range(3):
+        throttle.register_failure("user@urfu.ru", f"10.0.0.{attempt + 1}", now=1000.0 + attempt)
+    before = throttle.retry_after("user@urfu.ru", "10.0.0.9", now=1004.0)
+
+    throttle.register_failure("user@urfu.ru", "10.0.0.9", now=1500.0)
+
+    assert throttle.retry_after("user@urfu.ru", "10.0.0.9", now=1004.0) == before
+
+
+def test_success_resets_email_counter():
+    throttle = LoginThrottle(max_email_failures=3)
+    for attempt in range(2):
+        throttle.register_failure("user@urfu.ru", f"10.0.0.{attempt + 1}", now=1000.0 + attempt)
+    throttle.reset("user@urfu.ru", "10.0.0.1")
+
+    for attempt in range(2):
+        throttle.register_failure("user@urfu.ru", f"10.0.0.{attempt + 3}", now=1010.0 + attempt)
+
+    assert throttle.retry_after("user@urfu.ru", "10.0.0.9", now=1012.0) is None
+
+
+def test_pair_limit_blocks_before_email_limit():
+    throttle = LoginThrottle(max_failures=2, max_email_failures=10)
+    for attempt in range(2):
+        throttle.register_failure("user@urfu.ru", "127.0.0.1", now=1000.0 + attempt)
+
+    assert throttle.retry_after("user@urfu.ru", "127.0.0.1", now=1002.0) is not None
+    assert throttle.retry_after("user@urfu.ru", "10.0.0.9", now=1002.0) is None
+
+
 def test_success_resets_counter():
     throttle = LoginThrottle()
     now = 1000.0

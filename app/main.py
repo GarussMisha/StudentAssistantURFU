@@ -29,6 +29,7 @@ from app.api.profile import router as profile_router
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.core.request_id import RequestIDMiddleware
+from app.core.security_headers import SecurityHeadersMiddleware
 from app.db.session import get_sessionmaker
 from app.services.session_cleanup import session_cleanup_loop, wait_stopped
 from app.web.router import BASE_DIR as WEB_DIR
@@ -168,6 +169,7 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     app.add_middleware(RequestIDMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware)
     app.mount(
         "/static",
         StaticFiles(directory=str(WEB_DIR / "static")),
