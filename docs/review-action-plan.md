@@ -23,7 +23,7 @@
 - [x] **2. Документация противоречит фактическому состоянию** — `README.md:144` («⚠️ В разработке. Сервис ещё не реализован»), `README.md:27,130,440`, `openspec/specs/quality-evaluation/spec.md:5–6`, `AGENTS.md` (таблица стека)
   Проблема: баннер «не реализован» при закрытых M0–M4 и развёрнутом стенде; устаревшие цифры (корпус 16 → реально 19 документов; «smoke 10+3» → реально 20 grounded + 20 ungrounded + 5 multi-turn); Purpose спеки quality-evaluation всё ещё «smoke-прогон»; HTMX заявлен в AGENTS.md/README, но в коде нет (vanilla JS + fetch + SSE).
   Рекомендация: переписать quick-start как реальные инструкции запуска; обновить цифры и Purpose спеки; выбрать правду про фронтенд (vanilla JS) и исправить оба документа.
-  Сделано: коммит `faaed55` — README (баннер, 19 документов/18501 чанк, полный eval 20+20+5, Jinja2 + лёгкий JS, `up -d --build`) и Purpose `quality-evaluation`; `AGENTS.md` (стек и структура) поправлен локально — файл в `.gitignore` (п. 31).
+  Сделано: коммиты `faaed55`, `b673a8f` — README (баннер, 19 документов/18501 чанк, полный eval 20+20+5, Jinja2 + лёгкий JS, `up -d --build`, архивные изменения, провайдеры Strata/LM Studio, дерево с `migrations/`, `python -m alembic`, `ungrounded` вместо «честного отказа») и Purpose `quality-evaluation`; `AGENTS.md` (стек, структура, принципы `ungrounded`) поправлен локально — файл в `.gitignore` (п. 31).
 
 ---
 
