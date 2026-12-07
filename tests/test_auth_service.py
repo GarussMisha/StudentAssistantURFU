@@ -208,6 +208,12 @@ async def test_locked_login_skips_password_and_does_not_extend_block(db_factory,
     async with db_factory() as session:
         throttle = LoginThrottle()
         service = _service(session, throttle)
+        await service.register(
+            email="student@urfu.ru",
+            password="пароль123",
+            password_confirm="пароль123",
+            consent=True,
+        )
         now = time.monotonic()
         for attempt in range(5):
             throttle.register_failure("student@urfu.ru", "2.2.2.2", now=now + attempt)
@@ -216,8 +222,12 @@ async def test_locked_login_skips_password_and_does_not_extend_block(db_factory,
         def _forbidden(*_args, **_kwargs):
             raise AssertionError("пароль не должен проверяться при блокировке")
 
+        async def _no_lookup(_email: str):
+            raise AssertionError("_find_user не должен вызываться при блокировке")
+
         monkeypatch.setattr("app.services.auth.verify_password", _forbidden)
         monkeypatch.setattr("app.services.auth.verify_dummy_password", _forbidden)
+        monkeypatch.setattr(service, "_find_user", _no_lookup)
 
         with pytest.raises(TooManyAttempts):
             await service.login(email="student@urfu.ru", password="пароль123", ip="2.2.2.2")

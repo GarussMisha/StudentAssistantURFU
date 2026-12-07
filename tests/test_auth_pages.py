@@ -8,7 +8,12 @@ from app.db.models import User
 from app.db.session import get_session
 from app.main import create_app
 from app.services.sessions import CSRF_COOKIE, SESSION_COOKIE
-from app.services.throttle import RegistrationThrottle, get_registration_throttle
+from app.services.throttle import (
+    LoginThrottle,
+    RegistrationThrottle,
+    get_login_throttle,
+    get_registration_throttle,
+)
 from sqlalchemy import select
 
 pytestmark = pytest.mark.skipif(
@@ -17,7 +22,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def _app(factory, throttle: RegistrationThrottle):
+def _app(factory, registration_throttle: RegistrationThrottle, login_throttle: LoginThrottle):
     app = create_app()
 
     async def override_session():
@@ -25,7 +30,8 @@ def _app(factory, throttle: RegistrationThrottle):
             yield session
 
     app.dependency_overrides[get_session] = override_session
-    app.dependency_overrides[get_registration_throttle] = lambda: throttle
+    app.dependency_overrides[get_registration_throttle] = lambda: registration_throttle
+    app.dependency_overrides[get_login_throttle] = lambda: login_throttle
     return app
 
 
@@ -33,10 +39,15 @@ def _client(
     factory,
     throttle: RegistrationThrottle | None = None,
     client_ip: str = "127.0.0.1",
+    login_throttle: LoginThrottle | None = None,
 ) -> httpx.AsyncClient:
     return httpx.AsyncClient(
         transport=httpx.ASGITransport(
-            app=_app(factory, throttle or RegistrationThrottle()),
+            app=_app(
+                factory,
+                throttle or RegistrationThrottle(),
+                login_throttle or LoginThrottle(),
+            ),
             client=(client_ip, 123),
         ),
         base_url="http://test",
@@ -158,6 +169,38 @@ async def test_login_failure_shows_generic_message(db_factory):
 
     assert response.status_code == 200
     assert "Неверный email или пароль" in response.text
+
+
+async def test_login_returns_429_after_five_failures(db_factory):
+    login_throttle = LoginThrottle()
+    async with _client(db_factory, login_throttle=login_throttle) as client:
+        await _register(client)
+        csrf = client.cookies.get(CSRF_COOKIE)
+        failed = []
+        for _ in range(5):
+            failed.append(
+                await client.post(
+                    "/auth/login",
+                    data={
+                        "csrf_token": csrf,
+                        "email": "student@urfu.ru",
+                        "password": "неверный",
+                    },
+                )
+            )
+        locked = await client.post(
+            "/auth/login",
+            data={
+                "csrf_token": csrf,
+                "email": "student@urfu.ru",
+                "password": "пароль123",
+            },
+        )
+
+    assert [response.status_code for response in failed] == [200] * 5
+    assert locked.status_code == 429
+    assert locked.headers["Retry-After"]
+    assert "Слишком много попыток входа" in locked.text
 
 
 async def test_missing_csrf_is_rejected(db_factory):

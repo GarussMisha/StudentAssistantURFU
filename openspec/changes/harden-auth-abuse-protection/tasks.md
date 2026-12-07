@@ -7,7 +7,7 @@
 
 ## 2. Регистрация: лимит и согласие
 
-- [x] 2.1 Подключить `RegistrationThrottle` к `POST /auth/register`: проверка лимита до вызова сервиса, ответ `429` в той же HTML-форме с `Retry-After`; покрыть тестами превышения лимита, другого IP и успешной регистрации в пределах лимита; проверить `uv run python -m pytest tests/test_api_auth.py tests/test_auth_pages.py -q`.
+- [x] 2.1 Подключить `RegistrationThrottle` к `POST /auth/register`: проверка лимита до вызова сервиса, ответ `429` в той же HTML-форме с `Retry-After`; покрыть тестами превышения лимита, другого IP и успешной регистрации в пределах лимита; проверить `uv run python -m pytest tests/test_auth_pages.py -q`.
 - [x] 2.2 Принимать согласие только по ожидаемому значению (`consent == "on"`), пустую строку и прочие значения отклонять; покрыть тестами в `tests/test_auth_pages.py`; проверить `uv run python -m pytest tests/test_auth_pages.py -q`.
 - [x] 2.3 Выполнять `verify_dummy_password(password)` на ветке занятого email; покрыть тестом, что при дубле вызывается фиктивная проверка, а ошибка остаётся полевой; проверить `uv run python -m pytest tests/test_auth_service.py -q`.
 

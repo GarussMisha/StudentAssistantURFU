@@ -96,6 +96,15 @@ def safe_next_path(value: str | None) -> str:
     return value
 
 
+def _is_email_conflict(exc: IntegrityError) -> bool:
+    """Похоже ли нарушение целостности на конфликт `UNIQUE(email)`."""
+    orig = exc.orig
+    if getattr(orig, "sqlstate", None) == "23505":
+        return True
+    text = str(orig).lower()
+    return "unique" in text and "email" in text
+
+
 class AuthService:
     """Операции аккаунта в рамках одной async-сессии."""
 
@@ -148,8 +157,10 @@ class AuthService:
         self.session.add(user)
         try:
             await self.session.flush()
-        except IntegrityError:
+        except IntegrityError as exc:
             await self.session.rollback()
+            if not _is_email_conflict(exc):
+                raise
             raise RegistrationError({"email": _MESSAGES["email_taken"]}) from None
         raw_token, row = await self.sessions.create(user)
         await self.session.commit()

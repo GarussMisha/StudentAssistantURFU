@@ -64,7 +64,7 @@ class _SlidingWindow:
 
 
 class LoginThrottle(_SlidingWindow):
-    """Счётчик неудачных попыток по паре `(email, ip)`."""
+    """Счётчик неудачных попыток по паре `(email, ip)` и явная блокировка."""
 
     def __init__(
         self,
@@ -77,31 +77,68 @@ class LoginThrottle(_SlidingWindow):
         super().__init__(window_seconds=window_seconds, max_keys=max_keys)
         self.max_failures = max_failures
         self.block_seconds = block_seconds
+        self._blocked: dict[tuple[str, str], float] = {}
+
+    def _block_until(self, key: tuple[str, str], now: float) -> float | None:
+        """Время конца блокировки или `None`; истёкшую блокировку снимает."""
+        until = self._blocked.get(key)
+        if until is None:
+            return None
+        if now < until:
+            return until
+        self._blocked.pop(key, None)
+        self._events.pop(key, None)
+        return None
+
+    def _sweep(self, now: float) -> None:
+        super()._sweep(now)
+        for key, until in list(self._blocked.items()):
+            if until <= now:
+                self._blocked.pop(key, None)
+                self._events.pop(key, None)
+
+    def _enforce_cap(self) -> None:
+        super()._enforce_cap()
+        for key in list(self._blocked):
+            if key not in self._events:
+                self._blocked.pop(key, None)
 
     def retry_after(self, email: str, ip: str, *, now: float | None = None) -> int | None:
         """Секунды до конца блокировки или `None`, если вход разрешён."""
         current = time.monotonic() if now is None else now
         self._sweep(current)
-        failures = self._prune((email, ip), current)
-        if len(failures) < self.max_failures:
+        key = (email, ip)
+        until = self._block_until(key, current)
+        if until is None:
+            self._prune(key, current)
             return None
-        remaining = failures[-1] + self.block_seconds - current
-        return max(1, math.ceil(remaining))
+        return max(1, math.ceil(until - current))
 
     def register_failure(self, email: str, ip: str, *, now: float | None = None) -> None:
-        """Учесть неудачную попытку."""
+        """Учесть неудачную попытку; во время блокировки она игнорируется."""
         current = time.monotonic() if now is None else now
         self._sweep(current)
-        failures = self._prune((email, ip), current)
+        key = (email, ip)
+        if self._block_until(key, current) is not None:
+            return
+        failures = self._prune(key, current)
         failures.append(current)
         while len(failures) > self.max_failures:
             failures.popleft()
-        self._events[(email, ip)] = failures
+        self._events[key] = failures
+        if len(failures) >= self.max_failures:
+            self._blocked[key] = current + self.block_seconds
         self._enforce_cap()
 
     def reset(self, email: str, ip: str) -> None:
         """Успешный вход очищает счётчик пары."""
-        self._events.pop((email, ip), None)
+        key = (email, ip)
+        self._blocked.pop(key, None)
+        self._events.pop(key, None)
+
+    def clear(self) -> None:
+        super().clear()
+        self._blocked.clear()
 
 
 class RegistrationThrottle(_SlidingWindow):
@@ -133,6 +170,8 @@ class RegistrationThrottle(_SlidingWindow):
         self._sweep(current)
         attempts = self._prune(ip, current)
         attempts.append(current)
+        while len(attempts) > self.max_attempts:
+            attempts.popleft()
         self._events[ip] = attempts
         self._enforce_cap()
 

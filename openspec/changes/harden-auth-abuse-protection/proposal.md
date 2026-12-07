@@ -46,7 +46,7 @@
   `app/services/auth.py` (порядок проверок входа, регистрация),
   `app/api/auth.py` (IP, consent, ответ 429 на регистрацию).
 - Тесты: `tests/test_throttle.py`, `tests/test_auth_service.py`,
-  `tests/test_api_auth.py`, `tests/test_auth_pages.py`.
+  `tests/test_auth_pages.py`.
 - Документация: `docs/research/07-accounts-and-security.md` (FR-1, FR-6),
   `docs/review-action-plan.md`.
 - Контракты: HTML-форма `/auth` (новый ответ `429` для регистрации); API-коды не

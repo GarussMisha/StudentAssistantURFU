@@ -30,6 +30,7 @@ from app.services.sessions import (
     set_session_cookie,
 )
 from app.services.throttle import (
+    LoginThrottle,
     RegistrationThrottle,
     get_login_throttle,
     get_registration_throttle,
@@ -150,13 +151,14 @@ async def login(
     request: Request,
     session: Annotated[AsyncSession, Depends(get_session)],
     _csrf: Annotated[None, Depends(require_csrf)],
+    throttle: Annotated[LoginThrottle, Depends(get_login_throttle)],
     email: Annotated[str, Form()] = "",
     password: Annotated[str, Form()] = "",
     next_path: Annotated[str | None, Form(alias="next")] = None,
 ) -> Response:
     """Проверить вход и открыть новую сессию."""
     settings = get_settings()
-    service = AuthService(session, settings, get_login_throttle())
+    service = AuthService(session, settings, throttle)
     ip = request.client.host if request.client else "unknown"
     try:
         _user, raw_token, row = await service.login(email=email, password=password, ip=ip)
