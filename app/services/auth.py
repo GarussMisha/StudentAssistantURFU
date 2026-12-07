@@ -136,6 +136,7 @@ class AuthService:
             raise RegistrationError(fields)
 
         if await self._find_user(normalized) is not None:
+            verify_dummy_password(password)
             raise RegistrationError({"email": _MESSAGES["email_taken"]})
 
         user = User(
@@ -158,18 +159,15 @@ class AuthService:
         """Проверить вход, создать новую сессию и учесть троттлинг."""
         normalized = normalize_email(email)
         retry_after = self.throttle.retry_after(normalized, ip)
+        if retry_after is not None:
+            raise TooManyAttempts(retry_after=retry_after)
         user = await self._find_user(normalized)
 
         if user is None or not verify_password(user.password_hash, password):
             if user is None:
                 verify_dummy_password(password)
             self.throttle.register_failure(normalized, ip)
-            if retry_after is not None:
-                raise TooManyAttempts(retry_after=retry_after)
             raise InvalidCredentials
-
-        if retry_after is not None:
-            raise TooManyAttempts(retry_after=retry_after)
 
         self.throttle.reset(normalized, ip)
         if check_needs_rehash(user.password_hash):

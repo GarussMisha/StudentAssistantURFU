@@ -37,6 +37,9 @@
     </section>
 
     <section id="panel-register" class="auth-panel{% if active_tab != 'register' %} hidden{% endif %}" role="tabpanel" aria-labelledby="tab-register">
+      {% if active_tab == 'register' and form_error %}
+      <p class="form-error" role="alert">{{ form_error }}</p>
+      {% endif %}
       <form class="auth-form" method="post" action="/auth/register" autocomplete="on">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <label class="field" for="register-email">

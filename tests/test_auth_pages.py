@@ -8,6 +8,7 @@ from app.db.models import User
 from app.db.session import get_session
 from app.main import create_app
 from app.services.sessions import CSRF_COOKIE, SESSION_COOKIE
+from app.services.throttle import RegistrationThrottle, get_registration_throttle
 from sqlalchemy import select
 
 pytestmark = pytest.mark.skipif(
@@ -16,7 +17,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def _app(factory):
+def _app(factory, throttle: RegistrationThrottle):
     app = create_app()
 
     async def override_session():
@@ -24,12 +25,20 @@ def _app(factory):
             yield session
 
     app.dependency_overrides[get_session] = override_session
+    app.dependency_overrides[get_registration_throttle] = lambda: throttle
     return app
 
 
-def _client(factory) -> httpx.AsyncClient:
+def _client(
+    factory,
+    throttle: RegistrationThrottle | None = None,
+    client_ip: str = "127.0.0.1",
+) -> httpx.AsyncClient:
     return httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=_app(factory)),
+        transport=httpx.ASGITransport(
+            app=_app(factory, throttle or RegistrationThrottle()),
+            client=(client_ip, 123),
+        ),
         base_url="http://test",
     )
 
@@ -199,3 +208,54 @@ async def test_chat_page_requires_session_and_logout_works(db_factory):
         assert logout.status_code == 303
         assert logout.headers["location"] == "/auth"
         assert not client.cookies.get(SESSION_COOKIE)
+
+
+async def test_register_limit_returns_429(db_factory):
+    throttle = RegistrationThrottle(max_attempts=1)
+    async with _client(db_factory, throttle) as first:
+        first_response = await _register(first)
+    async with _client(db_factory, throttle) as second:
+        second_response = await _register(second, email="second@urfu.ru")
+
+    assert first_response.status_code == 303
+    assert second_response.status_code == 429
+    assert second_response.headers["Retry-After"]
+    assert "Слишком много попыток регистрации" in second_response.text
+    async with db_factory() as session:
+        users = (await session.scalars(select(User))).all()
+    assert [user.email for user in users] == ["student@urfu.ru"]
+
+
+async def test_register_limit_is_per_ip(db_factory):
+    throttle = RegistrationThrottle(max_attempts=1)
+    async with _client(db_factory, throttle, client_ip="1.1.1.1") as first:
+        await _register(first)
+    async with _client(db_factory, throttle, client_ip="1.1.1.1") as blocked:
+        blocked_response = await _register(blocked, email="second@urfu.ru")
+    async with _client(db_factory, throttle, client_ip="10.0.0.2") as other:
+        allowed = await _register(other, email="third@urfu.ru")
+
+    assert blocked_response.status_code == 429
+    assert allowed.status_code == 303
+
+
+@pytest.mark.parametrize("consent", ["", "1", "true"])
+async def test_consent_must_be_expected_value(db_factory, consent):
+    async with _client(db_factory) as client:
+        await client.get("/auth")
+        response = await client.post(
+            "/auth/register",
+            data={
+                "csrf_token": client.cookies.get(CSRF_COOKIE),
+                "email": "student@urfu.ru",
+                "password": "пароль123",
+                "password_confirm": "пароль123",
+                "consent": consent,
+            },
+        )
+
+    assert response.status_code == 200
+    assert "Отметьте согласие" in response.text
+    assert not client.cookies.get(SESSION_COOKIE)
+    async with db_factory() as session:
+        assert (await session.scalars(select(User))).all() == []

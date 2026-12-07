@@ -1,5 +1,6 @@
 """AuthService: регистрация, вход, выход и смена пароля (нужен TEST_DATABASE_URL)."""
 
+import time
 from datetime import UTC, datetime
 
 import pytest
@@ -62,6 +63,34 @@ async def test_register_rejects_duplicate_email_in_other_case(db_factory):
             )
 
         assert "email" in error.value.fields
+
+
+async def test_duplicate_email_runs_dummy_verification(db_factory, monkeypatch):
+    async with db_factory() as session:
+        service = _service(session)
+        await service.register(
+            email="student@urfu.ru",
+            password="пароль123",
+            password_confirm="пароль123",
+            consent=True,
+        )
+
+        checked: list[str] = []
+        monkeypatch.setattr(
+            "app.services.auth.verify_dummy_password",
+            lambda password: checked.append(password),
+        )
+
+        with pytest.raises(RegistrationError) as error:
+            await service.register(
+                email="STUDENT@urfu.ru",
+                password="пароль123",
+                password_confirm="пароль123",
+                consent=True,
+            )
+
+        assert "email" in error.value.fields
+        assert checked == ["пароль123"]
 
 
 async def test_register_maps_unique_race_to_field_error(db_factory, monkeypatch):
@@ -173,6 +202,28 @@ async def test_login_blocks_after_five_failures(db_factory):
         with pytest.raises(TooManyAttempts) as error:
             await service.login(email="student@urfu.ru", password="пароль123", ip="2.2.2.2")
         assert error.value.retry_after > 0
+
+
+async def test_locked_login_skips_password_and_does_not_extend_block(db_factory, monkeypatch):
+    async with db_factory() as session:
+        throttle = LoginThrottle()
+        service = _service(session, throttle)
+        now = time.monotonic()
+        for attempt in range(5):
+            throttle.register_failure("student@urfu.ru", "2.2.2.2", now=now + attempt)
+        before = throttle.retry_after("student@urfu.ru", "2.2.2.2", now=now + 5)
+
+        def _forbidden(*_args, **_kwargs):
+            raise AssertionError("пароль не должен проверяться при блокировке")
+
+        monkeypatch.setattr("app.services.auth.verify_password", _forbidden)
+        monkeypatch.setattr("app.services.auth.verify_dummy_password", _forbidden)
+
+        with pytest.raises(TooManyAttempts):
+            await service.login(email="student@urfu.ru", password="пароль123", ip="2.2.2.2")
+
+        after = throttle.retry_after("student@urfu.ru", "2.2.2.2", now=now + 5)
+        assert after == before
 
 
 async def test_change_password_revokes_other_sessions_and_rotates_csrf(

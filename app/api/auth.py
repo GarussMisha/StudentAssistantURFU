@@ -29,10 +29,16 @@ from app.services.sessions import (
     set_csrf_cookie,
     set_session_cookie,
 )
-from app.services.throttle import get_login_throttle
+from app.services.throttle import (
+    RegistrationThrottle,
+    get_login_throttle,
+    get_registration_throttle,
+)
 from app.web.templating import templates
 
 router = APIRouter(tags=["auth"])
+
+_REGISTRATION_TOO_MANY = "Слишком много попыток регистрации, попробуйте позже"
 
 
 def _auth_context(request: Request, *, active_tab: str, **extra: object) -> dict:
@@ -96,6 +102,7 @@ async def register(
     request: Request,
     session: Annotated[AsyncSession, Depends(get_session)],
     _csrf: Annotated[None, Depends(require_csrf)],
+    throttle: Annotated[RegistrationThrottle, Depends(get_registration_throttle)],
     email: Annotated[str, Form()] = "",
     password: Annotated[str, Form()] = "",
     password_confirm: Annotated[str, Form()] = "",
@@ -103,13 +110,25 @@ async def register(
 ) -> Response:
     """Создать аккаунт; при ошибке вернуть ту же форму с сообщениями."""
     settings = get_settings()
+    ip = request.client.host if request.client else "unknown"
+    retry_after = throttle.retry_after(ip)
+    if retry_after is not None:
+        return _render_auth(
+            request,
+            active_tab="register",
+            form_error=_REGISTRATION_TOO_MANY,
+            values={"email": email},
+            status_code=429,
+            headers={"Retry-After": str(retry_after)},
+        )
+    throttle.register_attempt(ip)
     service = AuthService(session, settings)
     try:
         _user, raw_token, row = await service.register(
             email=email,
             password=password,
             password_confirm=password_confirm,
-            consent=consent is not None,
+            consent=consent == "on",
         )
     except RegistrationError as exc:
         return _render_auth(
