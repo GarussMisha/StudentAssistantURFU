@@ -318,6 +318,18 @@
     }
   }
 
+  // Строка источников и сентинел не входят в «исходный Markdown ответа»
+  // (web-chat): сервер вырезает их при сохранении — live-копия должна совпадать
+  // с копией после перезагрузки.
+  const SOURCES_LINE_RE = /^[ \t]*ИСТОЧНИКИ\s*:[^\n]*(?:\n|$)/gim;
+
+  function cleanCopyText(text) {
+    return text
+      .replace(SOURCES_LINE_RE, "")
+      .replaceAll("INSUFFICIENT_CONTEXT", "")
+      .trim();
+  }
+
   function addCopyButton(bubble, messageKey, rawText) {
     const actions = document.createElement("div");
     actions.className = "answer-actions";
@@ -691,7 +703,7 @@
     if (data.status === "stopped") {
       markAssistantStopped(assistant);
     }
-    const raw = assistant.rawText || assistant.content.textContent || "";
+    const raw = cleanCopyText(assistant.rawText || assistant.content.textContent || "");
     state.rawByMessage.set(String(data.message_id), raw);
     if (raw) addCopyButton(assistant.bubble, String(data.message_id), raw);
     enhanceCitations(assistant.content, data.message_id);
