@@ -1,5 +1,6 @@
 """Домен чатов: заголовок, курсор, пары сообщений, лента и снимок источников."""
 
+import asyncio
 import os
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -16,7 +17,7 @@ from app.services.conversations import (
     encode_cursor,
     make_chat_title,
 )
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
@@ -334,6 +335,54 @@ async def test_terminal_stopped_write_replaces_stop_snapshot(session: AsyncSessi
     assert final.content_md == "Частичный ответ целиком"
     assert final.status == "stopped"
     assert final.meta == {"attempts": 1}
+
+
+@requires_db
+async def test_finish_message_serializes_competing_writes(db_factory):
+    async with db_factory() as setup:
+        user = User(
+            email="student@urfu.ru",
+            password_hash="hash",
+            consent_at=datetime.now(UTC),
+            consent_version="2026-11-25",
+        )
+        setup.add(user)
+        await setup.commit()
+        turn = await ConversationService(setup).create_turn("Вопрос", None, user_id=user.id)
+    message_id = turn.assistant_message.id
+    user_id = user.id
+
+    async def stop_write():
+        async with db_factory() as session:
+            return await ConversationService(session).finish_message(
+                message_id,
+                user_id=user_id,
+                content_md="Частичный ответ",
+                status="stopped",
+                sources=[],
+                meta={},
+            )
+
+    async with db_factory() as terminal:
+        # Терминальное событие уже держит строку, но ещё не закоммитило статус.
+        await terminal.execute(
+            select(Message).where(Message.id == message_id).with_for_update()
+        )
+        pending = asyncio.create_task(stop_write())
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(asyncio.shield(pending), timeout=0.1)
+        assert not pending.done()
+
+        await terminal.execute(
+            update(Message)
+            .where(Message.id == message_id)
+            .values(content_md="Полный ответ", status="grounded")
+        )
+        await terminal.commit()
+
+    result = await pending
+    assert result.status == "grounded"
+    assert result.content_md == "Полный ответ"
 
 
 @requires_db

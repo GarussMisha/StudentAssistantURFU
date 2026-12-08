@@ -259,6 +259,7 @@ class ConversationService:
             select(Message)
             .join(Chat, Chat.id == Message.chat_id)
             .where(Message.id == message_id, Chat.user_id == user_id)
+            .with_for_update(of=Message)
         )
         if message is None or message.role != "assistant":
             raise ChatNotFound(message_id)
