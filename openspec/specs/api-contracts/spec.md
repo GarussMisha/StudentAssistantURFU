@@ -399,8 +399,8 @@ JSON по собственному контракту.
 #### Scenario: Чужие источники
 
 - **WHEN** сообщение содержит снимок источников
-- **THEN** каждый источник отдаётся с полями `source_no`, `chunk_id`, `doc_key`,
-  `document_title`, `material_type`, `heading_path`, `snippet`
+- **THEN** каждый источник отдаётся с полями `source_no`, `marker_no`, `chunk_id`,
+  `doc_key`, `document_title`, `material_type`, `heading_path`, `snippet`
 
 #### Scenario: Безопасный HTML ответа
 

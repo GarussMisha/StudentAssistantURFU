@@ -58,10 +58,10 @@
   Решение: spec-only — RRF-порядок признан намеренным (design D5 change `add-hybrid-search`), спека уточнена под код. Пересчёт `rank_score` из объединённых позиций отклонён: ранг внутри попытки уже RRF, пересчёт был бы двойным учётом.
   Сделано: change `align-merge-chunks-spec` (архив `2026-12-08-align-merge-chunks-spec`) — спека `rag-answering` фиксирует порядок слияния по `rank_score` убыв (при равенстве — по dense-`score`), агрегацию `max` по попыткам и обрезку до `RETRIEVAL_TOP_K`; код `merge_chunks` и тесты `tests/test_answer.py` не менялись.
 
-- [ ] **8. Маркеры цитат `[n]` после перенумерации источников ведут не туда** — `app/rag/citations.py:66–91`, `app/web/static/chat.js:357,384–389`
+- [x] **8. Маркеры цитат `[n]` после перенумерации источников ведут не туда** — `app/rag/citations.py:66–91`, `app/web/static/chat.js:357,384–389`
   Проблема: сервер нумерует источники 1..N последовательно (`source_no=len(sources)+1`), а `[n]` в тексте — номера фрагментов контекста. Клик по `[5]` ищет несуществующий элемент или открывает не тот источник.
-  Рекомендация: передавать в `Source` исходный номер фрагмента (`marker_no`) и мапить клики по нему; перенумерацию использовать только для отображения якорей.
-  Сделано: —
+  Решение: `Source` получает `marker_no` (номер фрагмента); клиент отображает номер маркера и мапит клик по `marker_no`, `source_no` остаётся сквозным 1…N (контракт снимка).
+  Сделано: change `fix-citation-marker-mapping` (архив `2026-12-09-fix-citation-marker-mapping`) — `Source.marker_no`, клиент `chat.js` (id/отображение/клик по `marker_no`, fallback `source_no` для старых снимков), спеки `rag-answering`/`api-contracts`/`conversations`/`web-chat`; тесты `test_citations` + конструкторы `Source`; pytest 401 passed, ruff чист.
 
 - [ ] **9. `_is_no_answer`: подстрочное совпадение с шаблоном отказа уничтожает grounded-ответ** — `app/rag/answer.py:40–46,145–152`
   Проблема: `template in normalized` применяется ко всему тексту; ответ «нет отдельного ГОСТ по X; согласно [3] …» целиком заменяется на NO_ANSWER_MESSAGE.
