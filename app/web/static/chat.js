@@ -354,7 +354,7 @@
         button.className = "citation";
         button.textContent = match;
         button.dataset.messageId = String(messageId);
-        button.dataset.sourceNo = number;
+        button.dataset.markerNo = number;
         fragment.append(button);
         last = offset + match.length;
         return match;
@@ -382,11 +382,12 @@
       summary.textContent = `${title} · ${items.length}`;
       group.append(summary);
       items.forEach((source) => {
+        const markerNo = source.marker_no ?? source.source_no;
         const item = document.createElement("details");
         item.className = "source-item";
-        item.id = `source-${messageId}-${source.source_no}`;
+        item.id = `source-${messageId}-${markerNo}`;
         const itemSummary = document.createElement("summary");
-        itemSummary.textContent = `[${source.source_no}] ${source.material_type || "материал"}`;
+        itemSummary.textContent = `[${markerNo}] ${source.material_type || "материал"}`;
         const meta = document.createElement("div");
         meta.className = "source-meta";
         meta.textContent = source.heading_path || title;
@@ -928,7 +929,7 @@
       const citation = event.target.closest(".citation");
       if (!citation) return;
       const item = document.getElementById(
-        `source-${citation.dataset.messageId}-${citation.dataset.sourceNo}`,
+        `source-${citation.dataset.messageId}-${citation.dataset.markerNo}`,
       );
       if (!item) return;
       const group = item.closest("details.source-group");

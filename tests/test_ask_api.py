@@ -38,6 +38,7 @@ def _result() -> RagResult:
         sources=[
             Source(
                 source_no=1,
+                marker_no=1,
                 chunk_id="chunk-1",
                 doc_key="doc",
                 document_title="Документ",
@@ -94,6 +95,7 @@ def test_answer_contract(monkeypatch, client):
     assert body["status"] == "grounded"
     assert body["sources"][0]["chunk_id"] == "chunk-1"
     assert body["sources"][0]["source_no"] == 1
+    assert body["sources"][0]["marker_no"] == 1
     assert body["meta"]["attempts"] == 1
     assert response.headers["X-Request-ID"]
     assert service.questions == ["Как составить ТЗ?"]

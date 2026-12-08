@@ -28,6 +28,7 @@ def _result(status="grounded") -> RagResult:
         [
             Source(
                 source_no=1,
+                marker_no=1,
                 chunk_id="chunk-1",
                 doc_key="doc",
                 document_title="Документ",

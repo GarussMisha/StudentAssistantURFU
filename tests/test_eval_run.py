@@ -79,6 +79,7 @@ def _grounded(question_id: str) -> RagResult:
         sources=[
             Source(
                 source_no=1,
+                marker_no=1,
                 chunk_id=f"chunk-{question_id}",
                 doc_key=document,
                 document_title="Документ",

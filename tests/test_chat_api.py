@@ -31,6 +31,7 @@ requires_db = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_UR
 
 SOURCE = Source(
     source_no=1,
+    marker_no=1,
     chunk_id="chunk-1",
     doc_key="doc-1",
     document_title="Документ 1",

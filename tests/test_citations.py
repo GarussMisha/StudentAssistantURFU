@@ -30,6 +30,15 @@ def test_source_line_is_cut_and_sets_order():
     assert result.content_md == "Ответ [2] и [1]."
     assert [source.chunk_id for source in result.sources] == ["id-2", "id-1"]
     assert [source.source_no for source in result.sources] == [1, 2]
+    assert [source.marker_no for source in result.sources] == [2, 1]
+
+
+def test_sparse_markers_keep_marker_no_and_sequential_source_no():
+    result = extract_citations("[1] [6] [8]", _chunks(10), max_sources=8)
+
+    assert [source.chunk_id for source in result.sources] == ["id-1", "id-6", "id-8"]
+    assert [source.marker_no for source in result.sources] == [1, 6, 8]
+    assert [source.source_no for source in result.sources] == [1, 2, 3]
 
 
 def test_markers_are_used_without_source_line():

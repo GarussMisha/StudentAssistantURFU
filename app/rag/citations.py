@@ -26,6 +26,7 @@ class Source:
     """Источник ответа для `RagResult` и будущего SSE."""
 
     source_no: int
+    marker_no: int
     chunk_id: str
     doc_key: str
     document_title: str
@@ -78,6 +79,7 @@ def _build_sources(
         sources.append(
             Source(
                 source_no=len(sources) + 1,
+                marker_no=number,
                 chunk_id=chunk.chunk_id,
                 doc_key=chunk.doc_key,
                 document_title=chunk.document_title,
