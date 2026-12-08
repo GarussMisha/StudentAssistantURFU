@@ -26,6 +26,15 @@ def normalize_database_url(url: str) -> str:
     return url
 
 
+def migration_database_url() -> str:
+    """URL БД для Alembic-миграций из настроек.
+
+    %-кодировка пароля сохраняется как есть: повторное экранирование (`%%`)
+    ломает подключение (п.27 плана ревью).
+    """
+    return normalize_database_url(get_settings().DATABASE_URL)
+
+
 def get_engine() -> AsyncEngine:
     """Вернуть (и при необходимости создать) общий async-движок."""
     global _engine

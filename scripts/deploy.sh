@@ -5,16 +5,19 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-VERSION="$(git rev-parse --short HEAD)"
 HEALTH_URL="${HEALTH_URL:-http://localhost:8000/health/live}"
-export APP_VERSION="$VERSION"
 
-echo "==> deploy $VERSION"
 if git symbolic-ref -q HEAD >/dev/null; then
   git pull --ff-only
 else
   echo "detached HEAD: git pull skipped (rollback by tag)"
 fi
+
+# Версия считается после pull, чтобы отмечать хэш кода, который реально деплоится.
+VERSION="$(git rev-parse --short HEAD)"
+export APP_VERSION="$VERSION"
+
+echo "==> deploy $VERSION"
 # Закреплённые образы подтягиваем осознанно; офлайн-сервер остаётся на локальных.
 if ! docker compose pull postgres qdrant; then
   echo "warning: не удалось обновить образы, используются локальные" >&2

@@ -5,6 +5,8 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .ruff_cache/
+*.log
+logs/
 .env
 # База знаний: корпус и производный Markdown вне git, манифест — в git (04 FR-1)
 data/kb/*

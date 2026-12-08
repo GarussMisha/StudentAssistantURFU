@@ -18,7 +18,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.db.models import User, UserSession  # noqa: E402
-from app.db.session import get_sessionmaker  # noqa: E402
+from app.db.session import dispose_engine, get_sessionmaker  # noqa: E402
 from app.services.auth import normalize_email  # noqa: E402
 from app.services.passwords import hash_password  # noqa: E402
 from sqlalchemy import delete, select  # noqa: E402
@@ -76,6 +76,17 @@ async def _run(
     return EXIT_OK
 
 
+async def _run_with_cleanup(
+    args: argparse.Namespace,
+    factory: async_sessionmaker[AsyncSession],
+) -> int:
+    """Выполнить сброс и всегда закрыть движок (п.32 плана)."""
+    try:
+        return await _run(args, factory)
+    finally:
+        await dispose_engine()
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -85,7 +96,7 @@ def main(
     args = parser.parse_args(argv)
     try:
         factory = session_factory or get_sessionmaker()
-        return asyncio.run(_run(args, factory))
+        return asyncio.run(_run_with_cleanup(args, factory))
     except Exception as exc:  # noqa: BLE001 — конфигурация или подключение к БД
         print(f"ошибка конфигурации: {exc}", file=sys.stderr)
         return EXIT_CONFIG

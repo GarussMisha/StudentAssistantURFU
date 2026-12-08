@@ -4,13 +4,11 @@ import asyncio
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import pool
-from sqlalchemy.ext.asyncio import async_engine_from_config
-
-from app.core.config import get_settings
 from app.db import models  # noqa: F401  (регистрация таблиц в metadata)
 from app.db.base import Base
-from app.db.session import normalize_database_url
+from app.db.session import migration_database_url
+from sqlalchemy import pool
+from sqlalchemy.ext.asyncio import async_engine_from_config
 
 config = context.config
 
@@ -22,7 +20,7 @@ target_metadata = Base.metadata
 
 def get_url() -> str:
     """URL из окружения (asyncpg), а не из alembic.ini."""
-    return normalize_database_url(get_settings().DATABASE_URL)
+    return migration_database_url()
 
 
 def run_migrations_offline() -> None:
@@ -48,7 +46,7 @@ def do_run_migrations(connection) -> None:
 
 async def run_async_migrations() -> None:
     section = config.get_section(config.config_ini_section) or {}
-    section["sqlalchemy.url"] = get_url().replace("%", "%%")
+    section["sqlalchemy.url"] = get_url()
     connectable = async_engine_from_config(
         section,
         prefix="sqlalchemy.",

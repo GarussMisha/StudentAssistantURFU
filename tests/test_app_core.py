@@ -1,6 +1,7 @@
 """Тесты каркаса: request_id, access-лог, конверт ошибок, liveness."""
 
 import logging
+import re
 
 import pytest
 from app.core.config import get_settings
@@ -34,6 +35,34 @@ def test_generated_request_id_is_returned(caplog):
     request_id = response.headers["X-Request-ID"]
     assert request_id
     assert request_id in caplog.text
+
+
+def test_valid_request_id_charset_is_echoed():
+    client = _client()
+    request_id = "abc_123-XYZ.def"
+
+    response = client.get("/api/missing", headers={"X-Request-ID": request_id})
+
+    assert response.headers["X-Request-ID"] == request_id
+
+
+def test_invalid_request_id_is_replaced_with_generated():
+    client = _client()
+
+    response = client.get("/api/missing", headers={"X-Request-ID": "bad id/../x"})
+
+    generated = response.headers["X-Request-ID"]
+    assert generated != "bad id/../x"
+    assert re.fullmatch(r"[0-9a-f]{32}", generated)
+
+
+def test_overlong_request_id_is_replaced_with_generated():
+    client = _client()
+    too_long = "a" * 65
+
+    response = client.get("/api/missing", headers={"X-Request-ID": too_long})
+
+    assert response.headers["X-Request-ID"] != too_long
 
 
 def test_health_requests_are_not_logged(caplog):

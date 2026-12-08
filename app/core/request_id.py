@@ -5,6 +5,7 @@
 `/health/live` не логируются (03 §FR-10, CC-20).
 """
 
+import re
 import time
 from uuid import uuid4
 
@@ -15,6 +16,9 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.core.logging import configure_logging
 
 HEALTH_PATHS = frozenset({"/health", "/health/live"})
+
+# Клиентский X-Request-ID принимается только по этому шаблону (п.23 плана).
+_REQUEST_ID_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 
 _request_logger = structlog.get_logger("app.request")
 
@@ -32,7 +36,8 @@ class RequestIDMiddleware:
 
         configure_logging()
         headers = Headers(scope=scope)
-        request_id = (headers.get("x-request-id") or "").strip() or uuid4().hex
+        raw_request_id = (headers.get("x-request-id") or "").strip()
+        request_id = raw_request_id if _REQUEST_ID_RE.fullmatch(raw_request_id) else uuid4().hex
         state: dict = scope.setdefault("state", {})
         state["request_id"] = request_id
 
