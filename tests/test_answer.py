@@ -140,6 +140,26 @@ async def test_grounded_answer_top_score_is_max_dense_with_hybrid_order():
     assert result.meta.top_score == 0.9
 
 
+async def test_top_score_ignores_chunks_dropped_by_budget():
+    chunks = [
+        _chunk(1, score=0.7),
+        _chunk(2, score=0.65),
+        _chunk(3, score=0.6),
+        _chunk(4, score=0.99),
+    ]
+    service, _, _ = _service(
+        chunks,
+        "Осмысленный содержательный ответ [1].\nИСТОЧНИКИ: 1",
+        CONTEXT_TOKEN_BUDGET=10,
+    )
+
+    result = await service.ask("вопрос")
+
+    assert result.status == "grounded"
+    assert result.meta.chunks_in_context == 3
+    assert result.meta.top_score == 0.7
+
+
 async def test_empty_retrieval_answers_ungrounded():
     service, _, llm = _service([], "Ответ из общих знаний.")
 
