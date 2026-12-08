@@ -248,7 +248,13 @@ class ConversationService:
         sources: Sequence[dict] | None = None,
         meta: dict | None = None,
     ) -> Message:
-        """Заменить `no_reply` финальным статусом; повторный вызов безопасен."""
+        """Заменить плейсхолдер финальным статусом; повторный вызов безопасен.
+
+        Stop-эндпоинт пишет снимок `stopped` сразу, а терминальное событие
+        пайплайна приходит позже с более полным текстом — оно и должно
+        победить. Уже финальные статусы (`grounded`, `ungrounded`, `no_answer`)
+        повторно не перезаписываются.
+        """
         message = await self.session.scalar(
             select(Message)
             .join(Chat, Chat.id == Message.chat_id)
@@ -256,7 +262,7 @@ class ConversationService:
         )
         if message is None or message.role != "assistant":
             raise ChatNotFound(message_id)
-        if message.status != "no_reply":
+        if message.status not in {"no_reply", "stopped"}:
             return message
         message.content_md = content_md or None
         message.status = status

@@ -308,6 +308,35 @@ async def test_stopped_empty_message_is_saved(session: AsyncSession, user: User)
 
 
 @requires_db
+async def test_terminal_stopped_write_replaces_stop_snapshot(session: AsyncSession, user: User):
+    service = ConversationService(session)
+    turn = await service.create_turn("Вопрос", None, user_id=user.id)
+
+    snapshot = await service.finish_message(
+        turn.assistant_message.id,
+        user_id=user.id,
+        content_md="Частичный ответ",
+        status="stopped",
+        sources=[],
+        meta={},
+    )
+    assert snapshot.content_md == "Частичный ответ"
+
+    final = await service.finish_message(
+        turn.assistant_message.id,
+        user_id=user.id,
+        content_md="Частичный ответ целиком",
+        status="stopped",
+        sources=[],
+        meta={"attempts": 1},
+    )
+
+    assert final.content_md == "Частичный ответ целиком"
+    assert final.status == "stopped"
+    assert final.meta == {"attempts": 1}
+
+
+@requires_db
 async def test_history_skips_current_turn_and_maps_statuses(session: AsyncSession, user: User):
     service = ConversationService(session)
     first = await service.create_turn("Первый", None, user_id=user.id)
