@@ -276,6 +276,63 @@ async def test_stop_is_idempotent_and_saves_partial_text(db):
 
 
 @requires_db
+async def test_cleanup_releases_slot_when_stream_never_iterated(db, monkeypatch):
+    from app.api import messages as messages_module
+    from fastapi import Request
+    from starlette.requests import ClientDisconnect
+
+    monkeypatch.setattr(messages_module, "build_rag_service", _fake_rag_factory)
+    registry = StreamRegistry()
+    scheduler = LLMScheduler(timeout_seconds=1)
+    async with db() as session:
+        turn = await ConversationService(session).create_turn("Вопрос", None, user_id=db.user.id)
+
+    request = Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/api/messages",
+            "headers": [],
+            "query_string": b"",
+            "scheme": "http",
+        }
+    )
+    response = await messages_module.create_message(
+        request,
+        messages_module.MessageCreate(chat_id=turn.chat.id, text="Ещё"),
+        db,
+        registry,
+        scheduler,
+        db.user,
+        None,
+    )
+
+    started = []
+    original = response.body_iterator
+
+    async def tracking():
+        started.append(True)
+        async for item in original:
+            yield item
+
+    response.body_iterator = tracking()
+
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        raise OSError("клиент отключился до отправки заголовков")
+
+    with pytest.raises(ClientDisconnect):
+        await response({"type": "http", "asgi": {"spec_version": "2.4"}}, receive, send)
+
+    assert started == []
+    assert registry.get(turn.chat.id) is None
+    assert scheduler.active == 0
+    assert scheduler.waiting == 0
+
+
+@requires_db
 async def test_chats_and_messages_endpoints(db):
     async with db() as session:
         service = ConversationService(session)

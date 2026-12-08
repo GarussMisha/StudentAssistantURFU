@@ -7,7 +7,7 @@ heartbeat 15 с, одна активная генерация на чат и л�
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import suppress
 from dataclasses import asdict
 from typing import Annotated, Literal
@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from starlette.types import Receive, Scope, Send
 
 from app.api.deps import get_current_user, require_csrf
 from app.api.errors import error_response
@@ -80,6 +81,33 @@ def sse_event(event: str, payload: dict) -> str:
 
 def _error_event(code: str, message: str, *, retryable: bool) -> str:
     return sse_event("error", {"code": code, "message": message, "retryable": retryable})
+
+
+class _CleanupStreamingResponse(StreamingResponse):
+    """SSE-ответ, гарантированно освобождающий слот LLM и handle чата.
+
+    Starlette запускает тело генератора только с первым `__anext__`; если
+    ответ отменён раньше (обрыв соединения до старта потока), `finally`
+    внутри генератора не выполняется. Оборачиваем `__call__`, чтобы очистка
+    прошла при любом выходе из ответа; очистка идемпотентна.
+    """
+
+    def __init__(
+        self,
+        content: AsyncIterator[str],
+        *,
+        cleanup: Callable[[], Awaitable[None]],
+        media_type: str | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> None:
+        super().__init__(content, media_type=media_type, headers=headers)
+        self._cleanup = cleanup
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self._cleanup()
 
 
 @router.put("/messages/{message_id}/rating")
@@ -193,6 +221,10 @@ async def create_message(
     user_message_id = turn.user_message.id
     assistant_message_id = turn.assistant_message.id
     question = payload.text
+
+    async def cleanup() -> None:
+        await ticket.release()
+        registry.finish(chat_id, handle)
 
     async def generate(queue: asyncio.Queue[str | None]) -> None:
         final: RagCompleted | None = None
@@ -361,8 +393,7 @@ async def create_message(
                 task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
-            await ticket.release()
-            registry.finish(chat_id, handle)
+            await cleanup()
 
     logger.info(
         "chat_generation_started",
@@ -370,8 +401,9 @@ async def create_message(
         message_id=assistant_message_id,
         seq=user_seq,
     )
-    return StreamingResponse(
+    return _CleanupStreamingResponse(
         event_stream(),
+        cleanup=cleanup,
         media_type="text/event-stream; charset=utf-8",
         headers={
             "Cache-Control": "no-store",
