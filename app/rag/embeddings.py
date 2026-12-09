@@ -59,7 +59,8 @@ class EmbeddingClient:
         return self._client
 
     async def aclose(self) -> None:
-        """Закрыть клиент и запретить его пересоздание (идемпотентно)."""
+        """Закрыть клиент (в том числе переданный извне) и запретить его
+        пересоздание; повторный вызов — no-op (терминальный close)."""
         self._closed = True
         if self._client is not None:
             await self._client.aclose()

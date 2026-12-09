@@ -88,6 +88,7 @@ async def test_build_rag_service_does_not_touch_singleton(fake_resources):
 async def test_shutdown_swallows_close_errors(fake_resources):
     """Ошибка закрытия не ломает shutdown: синглтон сброшен, уборка продолжается."""
     service = rag_answer.get_rag_service()
+    index = service.retrieval.index
 
     async def _boom():
         raise RuntimeError("close failed")
@@ -96,4 +97,5 @@ async def test_shutdown_swallows_close_errors(fake_resources):
 
     await rag_answer.shutdown_rag_service()
 
+    assert index.closed  # index закрыт даже при ошибке embedder (try/finally)
     assert rag_answer.get_rag_service() is not service

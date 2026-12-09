@@ -90,12 +90,15 @@ def format_report(report: IngestReport) -> str:
 
 async def _close_service(service: KbIngestService) -> None:
     embedder = getattr(service, "embedder", None)
-    if embedder is not None and hasattr(embedder, "aclose"):
-        await embedder.aclose()
     index = getattr(service, "index", None)
-    if index is not None and hasattr(index, "close"):
-        await index.close()
-    await dispose_engine()
+    try:
+        if embedder is not None and hasattr(embedder, "aclose"):
+            await embedder.aclose()
+    finally:
+        # Ошибка закрытия эмбеддера не должна пропускать index и движок БД.
+        if index is not None and hasattr(index, "close"):
+            await index.close()
+        await dispose_engine()
 
 
 async def run_cli(args: argparse.Namespace, service: KbIngestService) -> int:
