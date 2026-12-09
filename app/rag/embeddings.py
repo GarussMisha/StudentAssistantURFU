@@ -46,14 +46,21 @@ class EmbeddingClient:
         self.timeout = settings.EMBEDDING_TIMEOUT_SECONDS
         self.query_prefix = settings.EMBEDDING_QUERY_PREFIX
         self._client = client
+        self._closed = False
 
     @property
     def client(self) -> httpx.AsyncClient:
+        if self._closed:
+            # После shutdown клиент не пересоздаётся: честная деградация
+            # (EmbeddingError → RetrievalError → 503), как у QdrantIndex.
+            raise EmbeddingError("клиент эмбеддингов закрыт")
         if self._client is None:
             self._client = httpx.AsyncClient(timeout=self.timeout)
         return self._client
 
     async def aclose(self) -> None:
+        """Закрыть клиент и запретить его пересоздание (идемпотентно)."""
+        self._closed = True
         if self._client is not None:
             await self._client.aclose()
             self._client = None

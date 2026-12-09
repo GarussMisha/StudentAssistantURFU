@@ -1,4 +1,4 @@
-"""Эмбеддинги: батчи, повторы на 429/5xx, исчерпание попыток."""
+"""Эмбеддинги: батчи, повторы на 429/5xx, исчерпание попыток, терминальный close."""
 
 import json
 
@@ -210,3 +210,28 @@ async def test_embed_query_error_raises():
         await EmbeddingClient().embed_query("вопрос")
 
     assert route.call_count == 1
+
+
+async def test_aclose_is_terminal_and_idempotent():
+    """aclose() закрывает клиент и запрещает пересоздание; повторный вызов — no-op."""
+    client = EmbeddingClient()
+    _ = client.client
+
+    await client.aclose()
+    await client.aclose()
+
+    with pytest.raises(EmbeddingError):
+        _ = client.client
+
+
+@respx.mock
+async def test_use_after_close_raises_without_network():
+    """Использование после shutdown деградирует в EmbeddingError без сети."""
+    route = respx.post(URL).mock(return_value=_ok(1))
+    client = EmbeddingClient()
+    await client.aclose()
+
+    with pytest.raises(EmbeddingError):
+        await client.embed_query("вопрос")
+
+    assert route.call_count == 0

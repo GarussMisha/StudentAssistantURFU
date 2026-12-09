@@ -3,7 +3,7 @@
 HTTP-эндпоинты используют `get_rag_service()` (один сервис на процесс,
 закрытие в lifespan); CLI/eval — `build_rag_service()` (свежие ресурсы на
 прогон). Сетевые клиенты подменяются фейками: реальные httpx/Qdrant-клиенты
-ленивые, но close должен вызываться именно OUR кодом.
+ленивые, но close должен вызываться именно наш код.
 """
 
 import pytest
@@ -26,6 +26,14 @@ class _FakeIndex:
         self.closed = True
 
 
+class _FakeLLM:
+    """LangChainLLM не ходит в сеть при сборке, но тест не должен зависеть
+    от LLM_API_KEY в окружении (чистый CI без .env)."""
+
+    def __init__(self, settings=None, model=None):
+        pass
+
+
 @pytest.fixture(autouse=True)
 async def _reset_singleton():
     """Не оставлять состояние синглтона между тестами."""
@@ -37,6 +45,7 @@ async def _reset_singleton():
 def fake_resources(monkeypatch):
     monkeypatch.setattr(rag_answer, "EmbeddingClient", _FakeEmbedder)
     monkeypatch.setattr(rag_answer, "QdrantIndex", _FakeIndex)
+    monkeypatch.setattr(rag_answer, "LangChainLLM", _FakeLLM)
 
 
 async def test_get_rag_service_reuses_singleton(fake_resources):
@@ -74,3 +83,17 @@ async def test_build_rag_service_does_not_touch_singleton(fake_resources):
         pass
 
     assert rag_answer.get_rag_service() is singleton
+
+
+async def test_shutdown_swallows_close_errors(fake_resources):
+    """Ошибка закрытия не ломает shutdown: синглтон сброшен, уборка продолжается."""
+    service = rag_answer.get_rag_service()
+
+    async def _boom():
+        raise RuntimeError("close failed")
+
+    service.retrieval.embedder.aclose = _boom
+
+    await rag_answer.shutdown_rag_service()
+
+    assert rag_answer.get_rag_service() is not service

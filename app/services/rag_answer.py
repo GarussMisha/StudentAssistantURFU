@@ -12,6 +12,8 @@ CLI и eval остаются на `build_rag_service()` — свежие рес�
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import structlog
+
 from app.core.config import Settings, get_settings
 from app.rag.answer import RagService
 from app.rag.embeddings import EmbeddingClient
@@ -19,6 +21,8 @@ from app.rag.llm import LangChainLLM
 from app.rag.qdrant import QdrantIndex
 from app.rag.retrieval import RetrievalService
 from app.rag.sparse import FastEmbedSparseEmbedder
+
+logger = structlog.get_logger(__name__)
 
 _rag: tuple[RagService, EmbeddingClient, QdrantIndex] | None = None
 
@@ -41,8 +45,10 @@ def _build(settings: Settings) -> tuple[RagService, EmbeddingClient, QdrantIndex
 
 
 async def _close(embedder: EmbeddingClient, index: QdrantIndex) -> None:
-    await embedder.aclose()
-    await index.close()
+    try:
+        await embedder.aclose()
+    finally:
+        await index.close()
 
 
 def get_rag_service(settings: Settings | None = None) -> RagService:
@@ -64,7 +70,11 @@ async def shutdown_rag_service() -> None:
         return
     _, embedder, index = _rag
     _rag = None
-    await _close(embedder, index)
+    try:
+        await _close(embedder, index)
+    except Exception:
+        # Ошибка закрытия не должна обрывать остальную уборку lifespan.
+        logger.exception("rag_shutdown_error")
 
 
 @asynccontextmanager
