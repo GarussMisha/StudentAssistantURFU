@@ -68,10 +68,10 @@
   Рекомендация: проверять шаблоны только в начале ответа / при отсутствии маркеров `[n]`, либо требовать покрытия практически всего текста.
   Сделано: change `fix-refusal-template-detection` (коммит `4aafd7c`) — `_is_no_answer(body, *, grounded)`: шаблоны отказа проверяются только при отсутствии валидных источников (grounded=False), длина/пустота/сентинел — безусловно; дельта спеки `rag-answering` («Пустой ответ»: сценарий «Шаблон отказа» уточнён, добавлен «Оговорка в ответе с цитатами»); тесты: grounded-оговорка с цитатой сохраняется, отказ с невалидным маркером остаётся `no_answer`; полный pytest зелёный, ruff чист.
 
-- [ ] **10. Хрупкая обработка ошибок эмбеддингов** — `app/rag/embeddings.py:72–85`, `app/rag/retrieval.py:113`
+- [x] **10. Хрупкая обработка ошибок эмбеддингов** — `app/rag/embeddings.py:72–85`, `app/rag/retrieval.py:113`
   Проблема: ретраи только для 429/5xx; таймаут/reset connection валят сразу; `JSONDecodeError`/`KeyError` не обёрнуты в `EmbeddingError` → в SSE уходит `internal_error` вместо `service_unavailable`; `embed_query` вне try/except.
   Рекомендация: ретраить `httpx.TransportError` с тем же backoff; оборачивать парсинг ответа; перенести/прикрыть `embed_query`.
-  Сделано: —
+  Сделано: коммит `1d64cb0` — `httpx.TransportError` (таймаут, reset, обрыв) ретраится тем же backoff 1/2/4 с (4 попытки); нестандартный ответ провайдера (не-JSON, отсутствующий `embedding`) оборачивается в `EmbeddingError` → `service_unavailable` вместо `internal_error`; `search()` при сбое эмбеддингов вопроса кидает единый `RetrievalError` (контракт вызывающих не меняется: API/eval/CLI ловят оба типа); тесты в `tests/test_embeddings.py` (ретрай, исчерпание, битый JSON, ключ) и `tests/test_retrieval.py`; FR-8 в `docs/research/04` обновлён. Очередь failed-чанков при индексации не сделана осознанно: провал документа уже громкий (статус `failed`, код 1, `--verify`, повторный прогон ретраит через `Action.FULL`).
 
 ### Производительность
 
