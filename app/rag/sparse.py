@@ -88,7 +88,7 @@ class FastEmbedSparseEmbedder:
             embeddings = await asyncio.to_thread(
                 lambda: list(self._model_instance().embed(list(texts)))
             )
-        except Exception as exc:  # noqa: BLE001 — модель/сеть недоступны целиком
+        except Exception as exc:  # модель/сеть недоступны целиком
             raise SparseEmbeddingError(f"не удалось получить sparse-эмбеддинги: {exc}") from exc
         if len(embeddings) != len(texts):
             raise SparseEmbeddingError(
@@ -102,7 +102,7 @@ class FastEmbedSparseEmbedder:
             embeddings = await asyncio.to_thread(
                 lambda: list(self._model_instance().query_embed(text))
             )
-        except Exception as exc:  # noqa: BLE001 — модель/сеть недоступны целиком
+        except Exception as exc:  # модель/сеть недоступны целиком
             raise SparseEmbeddingError(f"не удалось получить sparse-запрос: {exc}") from exc
         if not embeddings:
             raise SparseEmbeddingError("sparse-модель вернула пустой запрос")

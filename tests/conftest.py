@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from tests.support import REQUIREMENTS, apply_marker, require_services  # noqa: E402
+
 os.environ.update(
     {
         "DATABASE_URL": "postgresql+asyncpg://test:test@127.0.0.1:5432/test",
@@ -42,6 +44,27 @@ from app.core.logging import configure_logging  # noqa: E402
 configure_logging()
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    """Объявить маркеры интеграционных тестов."""
+    for marker in REQUIREMENTS:
+        config.addinivalue_line(
+            "markers",
+            f"{marker}: интеграционный тест, нужны сервисы из окружения",
+        )
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Пропускать интеграционные тесты на сборе, если сервисы не заданы.
+
+    Один механизм для всех файлов: сами тесты помечаются маркером, а решение
+    «запускать или скипнуть» принимается здесь по текущему окружению.
+    """
+    for item in items:
+        for marker in item.iter_markers():
+            if marker.name in REQUIREMENTS:
+                apply_marker(item, marker.name)
+
+
 @pytest.fixture(autouse=True)
 def clear_settings_cache():
     """Сбросить кэш настроек, чтобы monkeypatch окружения работал."""
@@ -58,9 +81,8 @@ def fixtures_dir() -> Path:
 @pytest.fixture
 async def db_factory():
     """Чистая тестовая БД и фабрика сессий (нужен TEST_DATABASE_URL)."""
-    url = os.environ.get("TEST_DATABASE_URL")
-    if not url:
-        pytest.skip("TEST_DATABASE_URL не задан")
+    require_services("requires_db")
+    url = os.environ["TEST_DATABASE_URL"]
     from app.db.base import Base
     from app.db.session import normalize_database_url
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine

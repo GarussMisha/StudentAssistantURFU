@@ -94,6 +94,11 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="URL",
         help="smoke 5 вопросов против развёрнутого сервиса (вне порогов)",
     )
+    parser.add_argument(
+        "--allow-stale-corpus",
+        action="store_true",
+        help="не сверять датасет с локальной БД, если индекс недоступен с этой машины",
+    )
     return parser
 
 
@@ -409,6 +414,7 @@ async def _run_repeat(
     factory: ServiceFactory,
     settings: Settings,
     corpus_hash: str,
+    corpus_validated: bool,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], Path]:
     async with factory(settings) as service:
         records = await run_questions(questions, service)
@@ -423,6 +429,7 @@ async def _run_repeat(
             {
                 "generated_at": now.isoformat(),
                 "corpus_content_hash": corpus_hash,
+                "corpus_validated": corpus_validated,
                 "config": _config_snapshot(settings),
                 "repeat_index": number,
                 "repeat_total": repeat,
@@ -443,6 +450,7 @@ async def _run_repeat(
                 {
                     "generated_at": now.isoformat(),
                     "corpus_content_hash": corpus_hash,
+                    "corpus_validated": corpus_validated,
                     "metrics": multi,
                     "dialogues": multi_records,
                 },
@@ -471,12 +479,30 @@ async def _run(
     dataset_path = Path(args.dataset)
     only = [item.strip() for item in args.only.split(",") if item.strip()]
 
+    if args.http:
+        # На машине без индекса локальной БД нет: проверяем только структуру
+        # датасета, а соответствие корпусу подтверждает сам стенд.
+        try:
+            dataset = load_dataset(dataset_path)
+            questions = dataset.select(only)
+        except DatasetError as exc:
+            print(f"ошибка датасета: {exc}", file=sys.stderr)
+            return EXIT_INPUT
+        return await run_http_smoke(args.http, questions)
+
     if indexed is None or corpus_hash is None:
         try:
             loaded_indexed, loaded_hash = await load_corpus()
         except Exception as exc:  # noqa: BLE001 — БД недоступна
-            print(f"не удалось прочитать корпус: {exc}", file=sys.stderr)
-            return EXIT_INPUT
+            if not args.allow_stale_corpus:
+                print(f"не удалось прочитать корпус: {exc}", file=sys.stderr)
+                return EXIT_INPUT
+            print(
+                "корпус не провалидирован (--allow-stale-corpus): "
+                f"{type(exc).__name__}",
+                file=sys.stderr,
+            )
+            loaded_indexed, loaded_hash = None, None
         indexed = loaded_indexed
         corpus_hash = loaded_hash
 
@@ -488,8 +514,10 @@ async def _run(
         print(f"ошибка датасета: {exc}", file=sys.stderr)
         return EXIT_INPUT
 
-    if args.http:
-        return await run_http_smoke(args.http, questions)
+    # В режиме без валидации пишем в артефакты hash, заявленный датасетом,
+    # но явно помечаем, что сверка с живым индексом не выполнялась.
+    corpus_validated = indexed is not None
+    corpus_hash = corpus_hash or dataset.corpus_content_hash
 
     factory = service_factory or build_rag_service
     repeat = max(1, args.repeat)
@@ -503,6 +531,7 @@ async def _run(
             factory=factory,
             settings=settings,
             corpus_hash=corpus_hash,
+            corpus_validated=corpus_validated,
         )
         all_records.extend(records)
 

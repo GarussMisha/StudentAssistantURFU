@@ -288,7 +288,7 @@ async def create_message(
                 return
             except asyncio.CancelledError:
                 raise
-            except Exception:  # noqa: BLE001 — поток не должен падать без события
+            except Exception:  # поток не должен падать без события
                 logger.exception(
                     "chat_generation_failed",
                     chat_id=chat_id,
@@ -329,7 +329,7 @@ async def create_message(
             except ChatNotFound:
                 # Чат удалён во время генерации — это не ошибка сохранения.
                 return
-            except Exception:  # noqa: BLE001 — не теряем терминальное событие
+            except Exception:  # не теряем терминальное событие
                 logger.exception(
                     "chat_persist_failed",
                     chat_id=chat_id,

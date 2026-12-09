@@ -35,9 +35,13 @@ class Dialogue:
 def load_multi_turn(
     path: Path,
     *,
-    indexed: Mapping[str, str],
+    indexed: Mapping[str, str] | None = None,
 ) -> tuple[Dialogue, ...]:
-    """Прочитать YAML и проверить количество, реплики и ожидаемые документы."""
+    """Прочитать YAML и проверить количество, реплики и ожидаемые документы.
+
+    Без `indexed` проверка наличия документов в корпусе пропускается (режим
+    `--http` без локальной БД).
+    """
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     except OSError as exc:
@@ -71,7 +75,7 @@ def load_multi_turn(
     return tuple(dialogues)
 
 
-def _parse_dialogue(item: Any, indexed: Mapping[str, str]) -> Dialogue:
+def _parse_dialogue(item: Any, indexed: Mapping[str, str] | None) -> Dialogue:
     if not isinstance(item, dict):
         raise DatasetError("диалог должен быть YAML-объектом")
     extra = set(item) - DIALOGUE_ITEM_KEYS
@@ -92,7 +96,7 @@ def _parse_dialogue(item: Any, indexed: Mapping[str, str]) -> Dialogue:
     if len(set(documents)) != len(documents):
         raise DatasetError(f"{dialogue_id}: повтор в expected_documents")
     for document in documents:
-        if document not in indexed:
+        if indexed is not None and document not in indexed:
             raise DatasetError(f"{dialogue_id}: документ {document} отсутствует среди indexed")
 
     turns = item.get("turns")

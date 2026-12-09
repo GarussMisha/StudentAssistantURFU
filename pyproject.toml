@@ -40,13 +40,22 @@ dev = [
 [tool.ruff]
 line-length = 100
 target-version = "py314"
-src = ["app", "tests"]
+src = ["app", "tests", "scripts", "eval"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM", "ASYNC"]
+select = ["E", "F", "I", "UP", "B", "BLE", "SIM", "ASYNC", "RUF100"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
-addopts = "-q"
+addopts = "-q -rs --strict-markers"
+
+[tool.coverage.run]
+source = ["app"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError"]

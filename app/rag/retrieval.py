@@ -117,7 +117,7 @@ class RetrievalService:
                 limit=self.settings.RETRIEVAL_DENSE_CANDIDATES,
                 score_threshold=self.settings.RETRIEVAL_SCORE_THRESHOLD,
             )
-        except Exception as exc:  # noqa: BLE001 — индекс недоступен целиком
+        except Exception as exc:  # индекс недоступен целиком
             raise RetrievalError("поиск по индексу недоступен") from exc
 
         dense = [point for point in points if point.payload and point.payload.get("text")]

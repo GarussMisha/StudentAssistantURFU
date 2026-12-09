@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
+import structlog
 import tiktoken
 
 from app.core.config import Settings, get_settings
@@ -20,11 +21,25 @@ ENCODING_NAME = "cl100k_base"
 MIN_CONTEXT_CHUNKS = 3
 CHARS_PER_TOKEN = 3
 
+logger = structlog.get_logger(__name__)
+
 
 @lru_cache(maxsize=1)
-def _get_encoding() -> tiktoken.Encoding:
-    """Кодировка `cl100k_base`; загружается один раз на процесс."""
-    return tiktoken.get_encoding(ENCODING_NAME)
+def _get_encoding() -> tiktoken.Encoding | None:
+    """Кодировка `cl100k_base`; загружается один раз на процесс.
+
+    Неудача тоже запоминается (`None`): недоступная кодировка не должна
+    заставлять скачивать её заново на каждый подсчёт токенов.
+    """
+    try:
+        return tiktoken.get_encoding(ENCODING_NAME)
+    except Exception:  # noqa: BLE001 — нет кодировки/сети/ресурсов
+        logger.warning("tiktoken_unavailable", encoding=ENCODING_NAME)
+        return None
+
+
+def _heuristic_tokens(text: str) -> int:
+    return max(1, len(text) // CHARS_PER_TOKEN)
 
 
 def count_tokens(text: str) -> int:
@@ -32,9 +47,12 @@ def count_tokens(text: str) -> int:
     if not text:
         return 0
     try:
-        return len(_get_encoding().encode(text))
-    except Exception:  # noqa: BLE001 — нет кодировки/сети/ресурсов
-        return max(1, len(text) // CHARS_PER_TOKEN)
+        encoding = _get_encoding()
+        if encoding is None:
+            return _heuristic_tokens(text)
+        return len(encoding.encode(text))
+    except Exception:  # noqa: BLE001 — кодировка, сеть или ресурсы недоступны
+        return _heuristic_tokens(text)
 
 
 @dataclass(frozen=True)
@@ -59,6 +77,53 @@ def _tokens(
     return count_tokens(f"{system}\n\n{user}")
 
 
+def _max_fitting_history(
+    *,
+    system: str,
+    question: str,
+    history: Sequence[ChatMessage],
+    chunks: Sequence[RetrievedChunk],
+    budget: int,
+) -> int:
+    """Сколько последних реплик истории можно оставить в бюджете (0…len).
+
+    Токены монотонно растут с числом реплик, поэтому вместо перебора по одной
+    используем бинарный поиск: O(log n) подсчётов вместо O(n).
+    """
+    if not history or _tokens(system, question, history, chunks) <= budget:
+        return len(history)
+    low, high = 0, len(history)
+    while low < high:
+        middle = (low + high + 1) // 2
+        suffix = history[len(history) - middle :]
+        if _tokens(system, question, suffix, chunks) <= budget:
+            low = middle
+        else:
+            high = middle - 1
+    return low
+
+
+def _max_fitting_chunks(
+    *,
+    system: str,
+    question: str,
+    history: Sequence[ChatMessage],
+    chunks: Sequence[RetrievedChunk],
+    budget: int,
+) -> int:
+    """Сколько первых фрагментов (не меньше `MIN_CONTEXT_CHUNKS`) влезает в бюджет."""
+    if len(chunks) <= MIN_CONTEXT_CHUNKS or _tokens(system, question, history, chunks) <= budget:
+        return len(chunks)
+    low, high = MIN_CONTEXT_CHUNKS, len(chunks)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if _tokens(system, question, history, chunks[:middle]) <= budget:
+            low = middle
+        else:
+            high = middle - 1
+    return low
+
+
 def fit_context(
     *,
     system: str,
@@ -73,16 +138,23 @@ def fit_context(
     prepared_history = list(history or [])
     prepared_chunks = _clip_chunks(chunks, settings.CONTEXT_CHUNK_MAX_CHARS)
 
-    while (
-        _tokens(system, question, prepared_history, prepared_chunks) > budget and prepared_history
-    ):
-        prepared_history.pop(0)
+    keep = _max_fitting_history(
+        system=system,
+        question=question,
+        history=prepared_history,
+        chunks=prepared_chunks,
+        budget=budget,
+    )
+    prepared_history = prepared_history[len(prepared_history) - keep :] if keep else []
 
-    while (
-        _tokens(system, question, prepared_history, prepared_chunks) > budget
-        and len(prepared_chunks) > MIN_CONTEXT_CHUNKS
-    ):
-        prepared_chunks.pop()
+    keep_chunks = _max_fitting_chunks(
+        system=system,
+        question=question,
+        history=prepared_history,
+        chunks=prepared_chunks,
+        budget=budget,
+    )
+    prepared_chunks = prepared_chunks[:keep_chunks]
 
     return PreparedContext(
         history=prepared_history,

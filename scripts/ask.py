@@ -67,7 +67,7 @@ async def run_cli(args: argparse.Namespace, service) -> int:
 async def _run(args: argparse.Namespace, factory: ServiceFactory) -> int:
     try:
         context = factory()
-    except Exception as exc:  # noqa: BLE001 — не удалось собрать сервис
+    except Exception as exc:  # не удалось собрать сервис
         raise ConfigError(str(exc)) from exc
     async with context as service:  # type: ignore[attr-defined]
         return await run_cli(args, service)

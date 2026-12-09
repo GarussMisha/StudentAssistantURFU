@@ -74,7 +74,7 @@ class LangChainLLM:
             result = await model.ainvoke(
                 [SystemMessage(content=system), HumanMessage(content=user)]
             )
-        except Exception as exc:  # noqa: BLE001 — недоступность любой природы
+        except Exception as exc:  # недоступность любой природы
             raise LLMError("LLM недоступна") from exc
         return message_text(result.content).strip()
 
@@ -92,5 +92,5 @@ class LangChainLLM:
                 text = message_text(chunk.content)
                 if text:
                     yield text
-        except Exception as exc:  # noqa: BLE001 — недоступность любой природы
+        except Exception as exc:  # недоступность любой природы
             raise LLMError("LLM недоступна") from exc

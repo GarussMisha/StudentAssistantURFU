@@ -169,6 +169,21 @@ def test_select_unknown_id_is_rejected(tmp_path):
         dataset.select(["nope"])
 
 
+def test_load_without_corpus_skips_index_checks(tmp_path):
+    data = _dataset(corpus_content_hash="deadbeef")
+    data["questions"][0]["expected_documents"] = ["missing-doc"]
+
+    dataset = load_dataset(_write(tmp_path, data))
+
+    assert dataset.corpus_content_hash == "deadbeef"
+    assert len(dataset.questions) == 40
+
+
+def test_load_with_only_indexed_is_rejected(tmp_path):
+    with pytest.raises(DatasetError, match="одновременно indexed и corpus_hash"):
+        load_dataset(_write(tmp_path, _dataset()), indexed=INDEXED)
+
+
 def _candidates(count: int = 60) -> dict:
     return {
         "version": 1,

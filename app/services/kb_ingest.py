@@ -456,7 +456,7 @@ class KbIngestService:
             reason = f"ошибка записи в PostgreSQL: {type(exc).__name__}"
             try:
                 await self._set_status(doc_key, "failed", error=reason)
-            except Exception:  # noqa: BLE001 — БД может быть недоступна
+            except Exception:  # БД может быть недоступна
                 logger.exception("failed_status_write_failed", doc_key=doc_key)
             return self._finish(doc_key, "failed", reason=reason, started=started)
 

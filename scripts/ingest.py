@@ -155,7 +155,7 @@ def main(
     except SQLAlchemyError as exc:
         print(f"ошибка базы данных: {type(exc).__name__}", file=sys.stderr)
         return EXIT_CONFIG
-    except Exception as exc:  # noqa: BLE001 — Qdrant/сеть и прочие внешние сбои
+    except Exception as exc:  # Qdrant/сеть и прочие внешние сбои
         import httpx
         from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 

@@ -1,6 +1,5 @@
 """Профиль: рендер, смена пароля и защита (нужен TEST_DATABASE_URL)."""
 
-import os
 
 import httpx
 import pytest
@@ -10,10 +9,7 @@ from app.main import create_app
 from app.services.sessions import CSRF_COOKIE
 from sqlalchemy import select
 
-pytestmark = pytest.mark.skipif(
-    not os.environ.get("TEST_DATABASE_URL"),
-    reason="TEST_DATABASE_URL не задан",
-)
+pytestmark = pytest.mark.requires_db
 
 
 def _client(factory) -> httpx.AsyncClient:

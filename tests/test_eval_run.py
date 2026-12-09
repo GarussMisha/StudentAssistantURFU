@@ -149,6 +149,16 @@ def _run(eval_paths, service, *args):
     )
 
 
+def _run_without_corpus(service, *args):
+    return run_module.main(
+        list(args),
+        service_factory=_factory(service),
+        indexed=None,
+        corpus_hash=None,
+        settings=get_settings(),
+    )
+
+
 def _run_dirs(eval_paths):
     return sorted((eval_paths / "runs").iterdir())
 
@@ -166,6 +176,8 @@ def test_full_run_writes_artifacts_without_report(eval_paths):
     assert len(answers["questions"]) == 40
     assert len(multi["dialogues"]) == 5
     assert answers["main"] is True
+    assert answers["corpus_validated"] is True
+    assert multi["corpus_validated"] is True
     assert (run_dir / "worksheet.md").is_file()
     worksheet = (run_dir / "worksheet.md").read_text("utf-8")
     assert "Multi-turn диалоги" in worksheet
@@ -241,3 +253,49 @@ def test_repeat_creates_two_runs(eval_paths):
         main_flags.append(answers["main"])
         assert len(answers["questions"]) == 40
     assert main_flags == [True, False]
+
+
+def test_http_mode_skips_local_corpus(eval_paths, monkeypatch):
+    async def forbidden():
+        raise AssertionError("в --http локальная БД не нужна")
+
+    monkeypatch.setattr(run_module, "load_corpus", forbidden)
+    seen: dict[str, object] = {}
+
+    async def fake_smoke(url, questions):
+        seen["url"] = url
+        seen["questions"] = list(questions)
+        return run_module.EXIT_OK
+
+    monkeypatch.setattr(run_module, "run_http_smoke", fake_smoke)
+
+    code = _run_without_corpus(FakeService(), "--http", "http://stand:8000")
+
+    assert code == run_module.EXIT_OK
+    assert seen["url"] == "http://stand:8000"
+    assert len(seen["questions"]) == 40
+
+
+def test_allow_stale_corpus_runs_without_db(eval_paths, monkeypatch):
+    async def unavailable():
+        raise RuntimeError("БД недоступна")
+
+    monkeypatch.setattr(run_module, "load_corpus", unavailable)
+
+    code = _run_without_corpus(FakeService(), "--allow-stale-corpus")
+
+    assert code == run_module.EXIT_OK
+    answers = json.loads((_run_dirs(eval_paths)[0] / "answers.json").read_text("utf-8"))
+    assert answers["corpus_content_hash"] == HASH
+    assert answers["corpus_validated"] is False
+
+
+def test_missing_corpus_without_flag_returns_two(eval_paths, monkeypatch):
+    async def unavailable():
+        raise RuntimeError("БД недоступна")
+
+    monkeypatch.setattr(run_module, "load_corpus", unavailable)
+
+    code = _run_without_corpus(FakeService())
+
+    assert code == run_module.EXIT_INPUT

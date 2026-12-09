@@ -84,10 +84,14 @@ class Dataset:
 def load_dataset(
     path: Path,
     *,
-    indexed: Mapping[str, str],
-    corpus_hash: str,
+    indexed: Mapping[str, str] | None = None,
+    corpus_hash: str | None = None,
 ) -> Dataset:
-    """Прочитать YAML и проверить структуру, корпус и покрытие типов."""
+    """Прочитать YAML и проверить структуру, корпус и покрытие типов.
+
+    Без `indexed` и `corpus_hash` (оба `None`) проверки привязки к корпусу
+    пропускаются — это нужно для `--http` smoke против стенда без локальной БД.
+    """
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     except OSError as exc:
@@ -108,7 +112,11 @@ def load_dataset(
     stored_hash = raw.get("corpus_content_hash")
     if not isinstance(stored_hash, str) or not stored_hash:
         raise DatasetError("не задан corpus_content_hash")
-    if stored_hash != corpus_hash:
+
+    validate_corpus = indexed is not None and corpus_hash is not None
+    if (indexed is None) != (corpus_hash is None):
+        raise DatasetError("нужны одновременно indexed и corpus_hash либо оба None")
+    if validate_corpus and stored_hash != corpus_hash:
         raise DatasetError(
             "corpus_content_hash датасета не совпадает с текущим корпусом: пересоберите датасет"
         )
@@ -126,9 +134,11 @@ def load_dataset(
         seen.add(question.id)
         questions.append(question)
 
-    _check_documents(questions, indexed)
+    if validate_corpus:
+        _check_documents(questions, indexed)
     _check_counts(questions)
-    _check_coverage(questions, indexed)
+    if validate_corpus:
+        _check_coverage(questions, indexed)
     return Dataset(
         version=version,
         corpus_content_hash=stored_hash,

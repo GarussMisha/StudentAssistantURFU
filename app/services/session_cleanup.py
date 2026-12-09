@@ -39,7 +39,7 @@ async def session_cleanup_loop(
                 logger.info("sessions_cleanup", removed=removed)
         except asyncio.CancelledError:
             raise
-        except Exception:  # noqa: BLE001 — фоновая задача не должна падать
+        except Exception:  # фоновая задача не должна падать
             logger.exception("sessions_cleanup_failed")
 
 

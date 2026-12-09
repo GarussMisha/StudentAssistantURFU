@@ -165,7 +165,7 @@ docker compose exec app python scripts/ingest.py
 uv run python scripts/reset_password.py --email user@urfu.ru
 
 uv run python -m pytest                # тесты (asyncio_mode = "auto")
-uv run python -m ruff check app tests  # линтер
+uv run python -m ruff check app tests scripts eval  # линтер
 ```
 
 > Если `.venv` перенесён или окружение Windows не запускает консольные скрипты
@@ -173,7 +173,9 @@ uv run python -m ruff check app tests  # линтер
 > `uv run python -m pytest`, `uv run python -m alembic`, `uv run python -m ruff`.
 
 Интеграционные тесты БД/Qdrant включаются `TEST_DATABASE_URL` и `TEST_QDRANT_URL`
-(без них соответствующие тесты пропускаются).
+(без них соответствующие тесты пропускаются с причиной, `-rs` включён по умолчанию).
+В CI задавайте `TEST_REQUIRE_SERVICES=1` — тогда отсутствие сервисов роняет прогон
+вместо «зелёных» скипов.
 
 ## Стиль кода и соглашения
 

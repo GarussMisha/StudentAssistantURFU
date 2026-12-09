@@ -69,6 +69,16 @@ def test_unknown_document_is_rejected(tmp_path):
         _load(_write(tmp_path, data))
 
 
+def test_documents_are_not_checked_without_corpus(tmp_path):
+    data = _data()
+    data["dialogues"][0]["expected_documents"] = ["missing"]
+
+    dialogues = load_multi_turn(_write(tmp_path, data))
+
+    assert len(dialogues) == 5
+    assert dialogues[0].expected_documents == ("missing",)
+
+
 def test_empty_criterion_is_rejected(tmp_path):
     data = _data()
     data["dialogues"][0]["criterion"] = " "

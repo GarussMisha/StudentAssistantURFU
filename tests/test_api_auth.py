@@ -14,10 +14,7 @@ from app.services.sessions import SessionService
 from app.services.streams import LLMScheduler, StreamRegistry, get_registry, get_scheduler
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-pytestmark = pytest.mark.skipif(
-    not os.environ.get("TEST_DATABASE_URL"),
-    reason="TEST_DATABASE_URL не задан",
-)
+pytestmark = pytest.mark.requires_db
 
 
 @pytest.fixture

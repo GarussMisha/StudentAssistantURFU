@@ -21,3 +21,7 @@ local_dir/
 
 # артефакты npm (OpenSpec CLI ставится глобально, JS-сборки в проекте нет)
 package-lock.json
+# coverage (pytest-cov)
+.coverage
+.coverage.*
+htmlcov/

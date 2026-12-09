@@ -18,10 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 TEST_QDRANT_URL = os.environ.get("TEST_QDRANT_URL")
-requires_services = pytest.mark.skipif(
-    not (TEST_DATABASE_URL and TEST_QDRANT_URL),
-    reason="нужны TEST_DATABASE_URL и TEST_QDRANT_URL",
-)
+requires_services = pytest.mark.requires_services
 
 COLLECTION = "test_ingest_chunks"
 

@@ -109,7 +109,7 @@ async def probe_components() -> tuple[str, str]:
                 model=settings.EMBEDDING_MODEL,
             ),
         )
-    except Exception:  # noqa: BLE001 — health не должен падать из-за пробника
+    except Exception:  # health не должен падать из-за пробника
         logger.exception("probe_failed")
         return "unknown", "unknown"
     return llm, embedding
@@ -154,7 +154,7 @@ async def load_kb_stats() -> KbStats | None:
             failed=int(row.failed),
             in_progress=int(row.in_progress),
         )
-    except Exception:  # noqa: BLE001 — health не должен падать из-за БД
+    except Exception:  # health не должен падать из-за БД
         logger.exception("kb_stats_failed")
         return None
 

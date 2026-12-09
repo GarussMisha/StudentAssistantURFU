@@ -43,6 +43,51 @@ def test_count_tokens_falls_back_to_heuristic(monkeypatch):
     assert budget.count_tokens("a") == 1
 
 
+def test_encoding_failure_is_cached(monkeypatch):
+    calls: list[str] = []
+
+    def broken(name: str):
+        calls.append(name)
+        raise RuntimeError("нет кодировки")
+
+    monkeypatch.setattr(budget.tiktoken, "get_encoding", broken)
+    budget._get_encoding.cache_clear()
+    try:
+        assert budget.count_tokens("abcdef") == 2
+        assert budget.count_tokens("abcdef") == 2
+    finally:
+        budget._get_encoding.cache_clear()
+
+    assert calls == ["cl100k_base"]
+
+
+def test_trimming_does_not_rescan_prompt_quadratically(monkeypatch):
+    history = [ChatMessage("user", "длинная реплика " * 40) for _ in range(128)]
+    chunks = [_chunk(index, "фрагмент " * 100) for index in range(1, 33)]
+    settings = _settings(CONTEXT_TOKEN_BUDGET=500, CONTEXT_CHUNK_MAX_CHARS=10_000)
+    calls = 0
+    original = budget._tokens
+
+    def counting(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(budget, "_tokens", counting)
+
+    prepared = budget.fit_context(
+        system="система",
+        question="вопрос",
+        history=history,
+        chunks=chunks,
+        settings=settings,
+    )
+
+    assert calls <= 20
+    assert len(prepared.history) < len(history)
+    assert len(prepared.chunks) == budget.MIN_CONTEXT_CHUNKS
+
+
 def test_chunk_text_is_clipped_in_prompt_but_not_in_source():
     original = _chunk(1, "x" * 2000)
     settings = _settings(CONTEXT_CHUNK_MAX_CHARS=1500, CONTEXT_TOKEN_BUDGET=100000)
