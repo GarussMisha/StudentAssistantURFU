@@ -5,6 +5,7 @@ from app.rag.manifest import (
     ManifestError,
     default_title,
     doc_key_for,
+    iter_documents,
     load_manifest,
     parse_manifest,
 )
@@ -38,6 +39,8 @@ def test_valid_manifest():
         lambda data: data["documents"][0].pop("file"),
         lambda data: data.update(version=2),
         lambda data: data["documents"][0].update(material_type="article_v2"),
+        lambda data: data["documents"][0].update(title=""),
+        lambda data: data["documents"][0].update(title="   "),
         lambda data: data.update(documents=[]),
         lambda data: data["documents"].append({"file": "01_scrum.md", "material_type": "other"}),
         lambda data: data["documents"].append({"file": "01_scrum.pdf", "material_type": "other"}),
@@ -76,3 +79,56 @@ def test_manifest_from_disk(tmp_path):
     manifest = load_manifest(manifest_file)
 
     assert manifest.documents[0].file == "doc.md"
+
+
+def test_manifest_title_is_optional():
+    data = {
+        "version": 1,
+        "documents": [{"file": "book.md", "material_type": "book", "title": "Книга"}],
+    }
+
+    manifest = parse_manifest(data)
+
+    assert manifest.documents[0].title == "Книга"
+
+
+def test_manifest_without_title_has_none():
+    manifest = parse_manifest(VALID)
+
+    assert all(document.title is None for document in manifest.documents)
+
+
+def test_empty_title_is_rejected():
+    data = {
+        "version": 1,
+        "documents": [{"file": "book.md", "material_type": "book", "title": ""}],
+    }
+
+    with pytest.raises(ManifestError):
+        parse_manifest(data)
+
+
+def test_title_is_stripped():
+    data = {
+        "version": 1,
+        "documents": [{"file": "book.md", "material_type": "book", "title": "  Книга  "}],
+    }
+
+    manifest = parse_manifest(data)
+
+    assert manifest.documents[0].title == "Книга"
+
+
+def test_iter_documents_yields_title():
+    data = {
+        "version": 1,
+        "documents": [
+            {"file": "01_scrum.md", "material_type": "book", "title": "Scrum"},
+            {"file": "02_gost.docx", "material_type": "gost"},
+        ],
+    }
+
+    documents = list(iter_documents(parse_manifest(data)))
+
+    assert documents[0] == ("01_scrum", "01_scrum.md", "book", "Scrum")
+    assert documents[1] == ("02_gost", "02_gost.docx", "gost", None)

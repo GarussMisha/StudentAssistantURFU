@@ -11,7 +11,7 @@ from app.db.models import KbChunk, KbDocument
 from app.db.session import normalize_database_url
 from app.rag.qdrant import DENSE_VECTOR, SPARSE_VECTOR, QdrantIndex
 from app.rag.sparse import SparseEmbeddingError
-from app.services.kb_ingest import KbIngestService
+from app.services.kb_ingest import KbIngestService, resolve_title
 from qdrant_client.http import models as qmodels
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -140,6 +140,24 @@ async def count_chunks(factory, doc_key: str) -> int:
             )
             or 0
         )
+
+
+def test_resolve_title_priority():
+    markdown = "# H1 заголовок\n\nтекст раздела"
+    # манифест побеждает первый H1
+    assert resolve_title("Из манифеста", markdown, "file.pdf") == "Из манифеста"
+    # без манифеста — первый H1
+    assert resolve_title(None, markdown, "file.pdf") == "H1 заголовок"
+    # без манифеста и H1 — имя файла без префикса NN_
+    assert resolve_title(None, "текст без заголовка", "03_file.pdf") == "file"
+    # пустая строка манифеста трактуется как «нет title»
+    assert resolve_title("", markdown, "file.pdf") == "H1 заголовок"
+
+
+def test_resolve_title_truncates_to_300():
+    long_title = "я" * 400
+
+    assert len(resolve_title(long_title, "текст", "file.pdf")) == 300
 
 
 @requires_services
@@ -421,3 +439,26 @@ async def test_failed_embeddings_mark_document_failed(tmp_path, session_factory,
 
     assert report.results[0].status == "failed"
     assert (await get_document(session_factory, "a")).status == "failed"
+
+
+@requires_services
+async def test_manifest_title_overrides_first_h1(tmp_path, session_factory, index):
+    kb = make_kb(tmp_path, {"a.md": LONG_TEXT})
+    (kb / "manifest.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "version": 1,
+                "documents": [
+                    {"file": "a.md", "material_type": "book", "title": "Читаемое имя"}
+                ],
+            },
+            allow_unicode=True,
+        ),
+        encoding="utf-8",
+    )
+
+    report = await service(kb, session_factory, index, FakeEmbedder()).run()
+
+    assert {result.status for result in report.results} == {"indexed"}
+    row = await get_document(session_factory, "a")
+    assert row.title == "Читаемое имя"

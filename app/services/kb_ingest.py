@@ -142,6 +142,11 @@ def _title(value: str) -> str:
     return value[:300]
 
 
+def resolve_title(manifest_title: str | None, markdown: str, file: str) -> str:
+    """Заголовок документа: из манифеста, иначе первый H1, иначе имя файла."""
+    return _title(manifest_title or extract_first_h1(markdown) or default_title(file))
+
+
 class KbIngestService:
     """Оркестратор индексации; зависимости внедряются в тестах."""
 
@@ -182,7 +187,7 @@ class KbIngestService:
 
         manifest = load_manifest(self.manifest_path)
         documents = list(iter_documents(manifest))
-        keys = {key for key, _file, _material in documents}
+        keys = {key for key, _file, _material, _doc_title in documents}
         if doc_key is not None and doc_key not in keys:
             raise IngestConfigError(f"документ {doc_key!r} отсутствует в манифесте")
 
@@ -198,20 +203,21 @@ class KbIngestService:
 
         report = IngestReport(dry_run=dry_run)
         selected = [
-            (key, file, material)
-            for key, file, material in documents
+            (key, file, material, title)
+            for key, file, material, title in documents
             if doc_key is None or key == doc_key
         ]
 
         if dry_run:
             report.results = await self._dry_run(selected, prepass)
         else:
-            for key, file, material in selected:
+            for key, file, material, title in selected:
                 report.results.append(
                     await self._process_document(
                         doc_key=key,
                         file=file,
                         material_type=material,
+                        manifest_title=title,
                         prepass=prepass,
                         force=force,
                     )
@@ -256,10 +262,10 @@ class KbIngestService:
     # ==== Обработка документа ====
 
     async def _dry_run(
-        self, selected: list[tuple[str, str, str]], prepass: PrepassResult
+        self, selected: list[tuple[str, str, str, str | None]], prepass: PrepassResult
     ) -> list[DocumentResult]:
         results: list[DocumentResult] = []
-        for key, file, _material in selected:
+        for key, file, _material, manifest_title in selected:
             started = time.perf_counter()
             duplicate = prepass.duplicates.get(key)
             if duplicate:
@@ -273,7 +279,7 @@ class KbIngestService:
                 continue
             try:
                 converted = await convert_document(self.raw_dir / file)
-                title = extract_first_h1(converted.markdown) or default_title(file)
+                title = resolve_title(manifest_title, converted.markdown, file)
                 chunks = chunk_document(converted.markdown, doc_key=key, title=title)
                 results.append(
                     DocumentResult(
@@ -300,6 +306,7 @@ class KbIngestService:
         doc_key: str,
         file: str,
         material_type: str,
+        manifest_title: str | None,
         prepass: PrepassResult,
         force: bool,
     ) -> DocumentResult:
@@ -347,7 +354,7 @@ class KbIngestService:
             await self._set_status(doc_key, "failed", error=str(exc))
             return self._finish(doc_key, "failed", reason=str(exc), started=started)
 
-        title = _title(extract_first_h1(converted.markdown) or default_title(file))
+        title = resolve_title(manifest_title, converted.markdown, file)
         await self._update_hashes(
             doc_key,
             title=title,
@@ -682,7 +689,7 @@ class KbIngestService:
 
 def warnings_for_extra_files(manifest: Manifest, raw_dir: Path) -> None:
     """Файлы `raw/`, которых нет в манифесте, только логируются."""
-    known = {file_name for _key, file_name, _material in iter_documents(manifest)}
+    known = {file_name for _key, file_name, _material, _doc_title in iter_documents(manifest)}
     if not raw_dir.is_dir():
         return
     for path in raw_dir.iterdir():

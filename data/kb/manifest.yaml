@@ -1,6 +1,8 @@
 # Манифест корпуса БЗ (docs/research/04-knowledge-base.md, FR-1)
 # file — имя файла в data/kb/raw/ (плоская структура, doc_key = имя без расширения);
 # material_type — closed enum: gost | standard | book | article | methodical | other.
+# title — необязательное человекочитаемое название документа (используется как
+#         document_title в источниках ответа и в UI); при отсутствии берётся первый H1.
 # Состав: весь уникальный корпус из raw/ (19 документов).
 # Имена файлов приведены к ASCII-виду (транслитерация): doc_key по FR-1 допускает
 # только [A-Za-z0-9_-], кириллица/пробелы/точки в raw/ запрещены.
@@ -11,41 +13,60 @@ documents:
   # Методические материалы и нормативные документы ВКР
   - file: metodicheskie_rekomendatsii_vkr.pdf
     material_type: methodical
+    title: "Методические рекомендации для подготовки и оформления ВКР"
   - file: poryadok_provedeniya_vkr_bakalavry_2026.pdf
     material_type: methodical
+    title: "Порядок подготовки к защите ВКР бакалавра (2026)"
 
   # Книги и учебные пособия
   - file: blistatelnyy_agile.pdf
     material_type: book
+    title: "Блистательный Agile"
   - file: devops_dlya_sovremennogo_predpriyatiya.pdf
     material_type: book
+    title: "DevOps для современного предприятия"
   - file: docker_compose_dlya_razrabotchika.pdf
     material_type: book
+    title: "Docker Compose для разработчика"
   - file: inzheneriya_dannykh.pdf
     material_type: book
+    title: "Data Engineering Design Patterns"
   - file: iskusstvo_agile_razrabotki.pdf
     material_type: book
+    title: "Искусство Agile-разработки"
   - file: izuchaem_git.pdf
     material_type: book
+    title: "Learning Git"
   - file: izuchaem_langchain.pdf
     material_type: book
+    title: "Изучаем LangChain"
   - file: kreativnyy_programmist.pdf
     material_type: book
+    title: "Креативный программист"
   - file: prikladnoy_sistemnyy_analiz_v_sfere_it.pdf
     material_type: book
+    title: "Прикладной системный анализ в сфере ИТ"
   - file: pravila_programmirovaniya.pdf
     material_type: book
+    title: "The Rules of Programming"
   - file: professionalnaya_rabota_s_git.pdf
     material_type: book
+    title: "Профессиональная работа с Git"
   - file: razrabotka_prilozheniy_na_baze_bolshih_yazykovyh_modeley.pdf
     material_type: book
+    title: "Designing Large Language Model Applications"
   - file: system_design.pdf
     material_type: book
+    title: "System Design"
   - file: tekhnologii_razrabotki_po_orlov.pdf
     material_type: book
+    title: "Технологии разработки программного обеспечения"
   - file: terraform.pdf
     material_type: book
+    title: "Terraform. Сборник рецептов"
   - file: upravlenie_proektami_s_nulya.pdf
     material_type: book
+    title: "Управление проектами с нуля"
   - file: vibe_coding.pdf
     material_type: book
+    title: "Vibe Coding"

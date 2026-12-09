@@ -45,7 +45,7 @@ class PrepassResult:
 def run_prepass(manifest: Manifest, raw_dir: Path) -> PrepassResult:
     """Прочитать файлы манифеста и назначить победителей дублей."""
     raw_entries: dict[str, PrepassEntry] = {}
-    for doc_key, file_name, material_type in iter_documents(manifest):
+    for doc_key, file_name, material_type, _title in iter_documents(manifest):
         path = raw_dir / file_name
         if not path.is_file():
             raw_entries[doc_key] = PrepassEntry(

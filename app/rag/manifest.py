@@ -1,7 +1,8 @@
 """Чтение и валидация манифеста корпуса `data/kb/manifest.yaml`.
 
-Структура плоская: `version: 1` и список `documents` с полями `file` и
-`material_type`. Любая ошибка — `ManifestError` (CLI переводит её в код 2).
+Структура плоская: `version: 1` и список `documents` с обязательными полями
+`file` и `material_type` и необязательным `title`. Любая ошибка —
+`ManifestError` (CLI переводит её в код 2).
 Ссылки: docs/research/04-knowledge-base.md FR-1.
 """
 
@@ -44,6 +45,7 @@ class ManifestDocument(BaseModel):
 
     file: str = Field(min_length=1)
     material_type: str
+    title: str | None = Field(default=None, min_length=1)
 
     @field_validator("material_type")
     @classmethod
@@ -52,6 +54,16 @@ class ManifestDocument(BaseModel):
             allowed = ", ".join(MaterialType.values())
             raise ValueError(f"недопустимый material_type {value!r}; ожидается: {allowed}")
         return value
+
+    @field_validator("title")
+    @classmethod
+    def _validate_title(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("title не может быть пустым")
+        return stripped
 
 
 class Manifest(BaseModel):
@@ -142,7 +154,7 @@ def load_manifest(path: Path) -> Manifest:
     return parse_manifest(raw)
 
 
-def iter_documents(manifest: Manifest) -> Iterator[tuple[str, str, str]]:
-    """Итератор `(doc_key, file, material_type)` в порядке манифеста."""
+def iter_documents(manifest: Manifest) -> Iterator[tuple[str, str, str, str | None]]:
+    """Итератор `(doc_key, file, material_type, title)` в порядке манифеста."""
     for document in manifest.documents:
-        yield doc_key_for(document.file), document.file, document.material_type
+        yield doc_key_for(document.file), document.file, document.material_type, document.title
