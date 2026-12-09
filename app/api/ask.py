@@ -19,7 +19,7 @@ from app.rag.embeddings import EmbeddingError
 from app.rag.history import ChatMessage
 from app.rag.llm import LLMError
 from app.rag.retrieval import RetrievalError
-from app.services.rag_answer import build_rag_service
+from app.services.rag_answer import get_rag_service
 
 router = APIRouter(prefix="/api", tags=["ask"])
 
@@ -61,8 +61,8 @@ async def ask(
     """Ответ по базе знаний в контексте владельца сессии."""
     history = [ChatMessage(role=item.role, content=item.content) for item in payload.history]
     try:
-        async with build_rag_service() as service:
-            result = await service.ask(payload.text, history or None)
+        service = get_rag_service()
+        result = await service.ask(payload.text, history or None)
     except LLMError:
         return error_response(
             request,

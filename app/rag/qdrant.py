@@ -6,6 +6,7 @@
 """
 
 from collections.abc import Iterable, Sequence
+from time import monotonic
 from typing import Any
 
 from qdrant_client import AsyncQdrantClient
@@ -16,6 +17,11 @@ from app.core.config import get_settings
 DEFAULT_COLLECTION = "kb_chunks"
 DENSE_VECTOR = "dense"
 SPARSE_VECTOR = "sparse"
+
+# Кэш существования коллекции для search-пути: короткий TTL ограничивает окно
+# устаревания после пересоздания коллекции ingest-ом (review-action-plan, п. 11).
+# Ingest-пути кэш не используют — там важна точность, а не round-trip.
+COLLECTION_EXISTS_CACHE_TTL = 30.0
 
 # Лимит тела запроса Qdrant по умолчанию — 32 MB; точка с вектором 1024 измерения
 # занимает ~25 KB JSON, поэтому батчи режем с запасом до 8 MB (крупные документы
@@ -65,6 +71,7 @@ class QdrantIndex:
         self.collection = collection or settings.QDRANT_COLLECTION or DEFAULT_COLLECTION
         self._client = client
         self._owns_client = client is None
+        self._exists_cache: tuple[bool, float] | None = None
 
     @property
     def client(self) -> AsyncQdrantClient:
@@ -75,6 +82,16 @@ class QdrantIndex:
     async def close(self) -> None:
         if self._client is not None and self._owns_client:
             await self._client.close()
+
+    async def _collection_exists_cached(self) -> bool:
+        """Существование коллекции с коротким TTL — только для поиска (п. 11)."""
+        cached = self._exists_cache
+        now = monotonic()
+        if cached is not None and now - cached[1] < COLLECTION_EXISTS_CACHE_TTL:
+            return cached[0]
+        exists = await self.client.collection_exists(self.collection)
+        self._exists_cache = (exists, now)
+        return exists
 
     async def collection_dimension(self) -> int | None:
         """Размерность dense-вектора существующей коллекции или `None`."""
@@ -91,6 +108,7 @@ class QdrantIndex:
 
     async def ensure_collection(self, vector_size: int, *, sparse: bool = False) -> None:
         """Создать коллекцию или проверить схему dense (+ sparse) векторов."""
+        self._exists_cache = None
         if not await self.client.collection_exists(self.collection):
             sparse_config = (
                 {
@@ -138,6 +156,7 @@ class QdrantIndex:
 
     async def recreate_collection(self) -> None:
         """Удалить коллекцию (если есть); создастся при первом upsert."""
+        self._exists_cache = None
         if await self.client.collection_exists(self.collection):
             await self.client.delete_collection(self.collection)
 
@@ -196,7 +215,7 @@ class QdrantIndex:
         score_threshold: float | None = None,
     ) -> list[qmodels.ScoredPoint]:
         """Dense-поиск; отсутствие коллекции даёт пустую выдачу."""
-        if not await self.client.collection_exists(self.collection):
+        if not await self._collection_exists_cached():
             return []
         result = await self.client.query_points(
             collection_name=self.collection,
@@ -216,7 +235,7 @@ class QdrantIndex:
         limit: int,
     ) -> list[qmodels.ScoredPoint]:
         """Sparse (BM25)-поиск; порог не применяется."""
-        if not await self.client.collection_exists(self.collection):
+        if not await self._collection_exists_cached():
             return []
         result = await self.client.query_points(
             collection_name=self.collection,

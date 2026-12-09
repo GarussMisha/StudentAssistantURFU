@@ -9,6 +9,7 @@
 """
 
 import asyncio
+import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Protocol
@@ -45,7 +46,12 @@ ModelFactory = Callable[..., Any]
 
 
 class FastEmbedSparseEmbedder:
-    """BM25-эмбеддер на `fastembed.SparseTextEmbedding` (ленивая загрузка)."""
+    """BM25-эмбеддер на `fastembed.SparseTextEmbedding` (ленивая загрузка).
+
+    Экземпляр общий на процесс (синглтон `get_rag_service()`), а загрузка
+    модели может стартовать из нескольких воркер-потоков одновременно —
+    двойная проверка под блокировкой гарантирует одну загрузку.
+    """
 
     def __init__(
         self,
@@ -59,25 +65,28 @@ class FastEmbedSparseEmbedder:
         self.cache_dir = settings.SPARSE_CACHE_DIR or str(Path(settings.KB_DATA_DIR) / ".fastembed")
         self._model_factory = model_factory
         self._model: Any = None
+        self._model_lock = threading.Lock()
 
     def _model_instance(self) -> Any:
         if self._model is None:
-            factory = self._model_factory
-            if factory is None:
-                from fastembed import SparseTextEmbedding
+            with self._model_lock:
+                if self._model is None:
+                    factory = self._model_factory
+                    if factory is None:
+                        from fastembed import SparseTextEmbedding
 
-                factory = SparseTextEmbedding
-            self._model = factory(
-                model_name=self.model_name,
-                language=self.language,
-                cache_dir=self.cache_dir,
-            )
-            logger.info(
-                "sparse_model_loaded",
-                model=self.model_name,
-                language=self.language,
-                cache_dir=self.cache_dir,
-            )
+                        factory = SparseTextEmbedding
+                    self._model = factory(
+                        model_name=self.model_name,
+                        language=self.language,
+                        cache_dir=self.cache_dir,
+                    )
+                    logger.info(
+                        "sparse_model_loaded",
+                        model=self.model_name,
+                        language=self.language,
+                        cache_dir=self.cache_dir,
+                    )
         return self._model
 
     async def embed_documents(self, texts: Sequence[str]) -> list[qmodels.SparseVector]:

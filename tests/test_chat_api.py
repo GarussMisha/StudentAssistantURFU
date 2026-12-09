@@ -3,7 +3,6 @@
 import json
 import os
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime
 
@@ -121,9 +120,8 @@ def _parse_sse(body: str) -> list[tuple[str, dict]]:
     return events
 
 
-@asynccontextmanager
-async def _fake_rag_factory(settings=None):
-    yield FakeRag()
+def _fake_rag(settings=None):
+    return FakeRag()
 
 
 async def _stream(client, payload):
@@ -137,7 +135,7 @@ async def _stream(client, payload):
 async def test_first_message_creates_chat_and_streams(db, monkeypatch):
     from app.api import messages as messages_module
 
-    monkeypatch.setattr(messages_module, "build_rag_service", _fake_rag_factory)
+    monkeypatch.setattr(messages_module, "get_rag_service", _fake_rag)
     registry = StreamRegistry()
     app = _app(db, registry, LLMScheduler(timeout_seconds=1))
     transport = httpx.ASGITransport(app=app)
@@ -170,7 +168,7 @@ async def test_first_message_creates_chat_and_streams(db, monkeypatch):
 async def test_unknown_chat_returns_404_without_saving(db, monkeypatch):
     from app.api import messages as messages_module
 
-    monkeypatch.setattr(messages_module, "build_rag_service", _fake_rag_factory)
+    monkeypatch.setattr(messages_module, "get_rag_service", _fake_rag)
     registry = StreamRegistry()
     app = _app(db, registry, LLMScheduler(timeout_seconds=1))
     async with httpx.AsyncClient(
@@ -281,7 +279,7 @@ async def test_cleanup_releases_slot_when_stream_never_iterated(db, monkeypatch)
     from fastapi import Request
     from starlette.requests import ClientDisconnect
 
-    monkeypatch.setattr(messages_module, "build_rag_service", _fake_rag_factory)
+    monkeypatch.setattr(messages_module, "get_rag_service", _fake_rag)
     registry = StreamRegistry()
     scheduler = LLMScheduler(timeout_seconds=1)
     async with db() as session:
@@ -377,7 +375,7 @@ async def test_chats_and_messages_endpoints(db):
 async def test_message_logs_do_not_contain_question_text(db, monkeypatch, caplog):
     from app.api import messages as messages_module
 
-    monkeypatch.setattr(messages_module, "build_rag_service", _fake_rag_factory)
+    monkeypatch.setattr(messages_module, "get_rag_service", _fake_rag)
     app = _app(db, StreamRegistry(), LLMScheduler(timeout_seconds=1))
     transport = httpx.ASGITransport(app=app)
     marker = "УНИКАЛЬНЫЙ_МАРКЕР_777"

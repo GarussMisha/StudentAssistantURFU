@@ -1,10 +1,13 @@
-"""Адаптер Qdrant (интеграционные тесты — при заданном TEST_QDRANT_URL)."""
+"""Адаптер Qdrant: unit-тесты кэша существования и интеграционные (TEST_QDRANT_URL)."""
 
 import os
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from app.rag import qdrant as qdrant_module
 from app.rag.qdrant import (
+    COLLECTION_EXISTS_CACHE_TTL,
     DENSE_VECTOR,
     SPARSE_VECTOR,
     CollectionSchemaMismatchError,
@@ -86,3 +89,72 @@ async def test_recreate_collection_removes_points(index: QdrantIndex):
     await index.ensure_collection(3)
 
     assert await index.scroll_doc_keys() == set()
+
+
+class _FakeClient:
+    """Минимальный async-клиент Qdrant для unit-тестов кэша (п. 11)."""
+
+    def __init__(self, exists=True):
+        self.exists = exists
+        self.exists_calls = 0
+        self.query_calls = 0
+
+    async def collection_exists(self, name):
+        self.exists_calls += 1
+        return self.exists
+
+    async def query_points(self, **kwargs):
+        self.query_calls += 1
+        return SimpleNamespace(points=[])
+
+    async def delete_collection(self, name):
+        return None
+
+
+class _Clock:
+    """Управляемые `monotonic()` для проверки TTL."""
+
+    def __init__(self):
+        self.now = 1000.0
+
+    def monotonic(self):
+        return self.now
+
+
+async def test_collection_exists_is_cached_within_ttl(monkeypatch):
+    clock = _Clock()
+    monkeypatch.setattr(qdrant_module, "monotonic", clock.monotonic)
+    client = _FakeClient()
+    index = QdrantIndex(client=client)
+
+    await index.search([0.1], limit=5)
+    await index.search([0.1], limit=5)
+
+    assert client.exists_calls == 1
+    assert client.query_calls == 2
+
+
+async def test_collection_exists_cache_expires_after_ttl(monkeypatch):
+    clock = _Clock()
+    monkeypatch.setattr(qdrant_module, "monotonic", clock.monotonic)
+    client = _FakeClient()
+    index = QdrantIndex(client=client)
+
+    await index.search([0.1], limit=5)
+    clock.now += COLLECTION_EXISTS_CACHE_TTL + 1
+    await index.search([0.1], limit=5)
+
+    assert client.exists_calls == 2
+
+
+async def test_recreate_collection_invalidates_cache(monkeypatch):
+    clock = _Clock()
+    monkeypatch.setattr(qdrant_module, "monotonic", clock.monotonic)
+    client = _FakeClient()
+    index = QdrantIndex(client=client)
+
+    await index.search([0.1], limit=5)
+    await index.recreate_collection()
+    await index.search([0.1], limit=5)
+
+    assert client.exists_calls == 3  # search → recreate → search (кэш сброшен)

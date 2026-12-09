@@ -1,6 +1,5 @@
 """`POST /api/ask`: контракт ответа, валидация, ошибки и обязательная сессия."""
 
-from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
 import pytest
@@ -60,11 +59,7 @@ def _result() -> RagResult:
 
 
 def _patch(monkeypatch, service):
-    @asynccontextmanager
-    async def factory(settings=None):
-        yield service
-
-    monkeypatch.setattr(ask_module, "build_rag_service", factory)
+    monkeypatch.setattr(ask_module, "get_rag_service", lambda settings=None: service)
 
 
 @pytest.fixture

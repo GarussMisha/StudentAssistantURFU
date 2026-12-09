@@ -32,7 +32,7 @@ from app.services.conversations import (
     ChatNotFound,
     ConversationService,
 )
-from app.services.rag_answer import build_rag_service
+from app.services.rag_answer import get_rag_service
 from app.services.ratings import (
     RatingCommentTooLong,
     RatingNotFound,
@@ -242,20 +242,20 @@ async def create_message(
                 return
 
             try:
-                async with build_rag_service(settings) as rag:
-                    async with factory() as session:
-                        service = ConversationService(session, settings)
-                        history = await service.load_history(chat_id, before_seq=user_seq)
-                    async for event in rag.ask_stream(
-                        question,
-                        history,
-                        cancel=lambda: handle.stopped,
-                    ):
-                        if isinstance(event, RagDelta):
-                            handle.partial_text += event.text
-                            await queue.put(sse_event("delta", {"text": event.text}))
-                        elif isinstance(event, RagCompleted):
-                            final = event
+                rag = get_rag_service(settings)
+                async with factory() as session:
+                    service = ConversationService(session, settings)
+                    history = await service.load_history(chat_id, before_seq=user_seq)
+                async for event in rag.ask_stream(
+                    question,
+                    history,
+                    cancel=lambda: handle.stopped,
+                ):
+                    if isinstance(event, RagDelta):
+                        handle.partial_text += event.text
+                        await queue.put(sse_event("delta", {"text": event.text}))
+                    elif isinstance(event, RagCompleted):
+                        final = event
             except LLMError:
                 logger.warning(
                     "chat_generation_failed",

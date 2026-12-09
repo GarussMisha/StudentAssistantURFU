@@ -1,7 +1,12 @@
 """Сборка RAG-сервиса ответа из настроек для HTTP и CLI.
 
-Компоненты создаются на один запрос и закрываются после ответа: эмбеддинги
-используют `httpx`, поиск — клиент Qdrant.
+HTTP-приложение переиспользует один сервис на процесс: ленивый синглтон
+`get_rag_service()` (по образцу `get_scheduler()`), клиенты httpx/Qdrant и
+веса sparse-модели не пересоздаются на каждый запрос и закрываются в
+`shutdown_rag_service()` при остановке приложения (lifespan).
+
+CLI и eval остаются на `build_rag_service()` — свежие ресурсы на один прогон
+и закрытие после него: процесс одноразовый, синглтон там не нужен.
 """
 
 from collections.abc import AsyncIterator
@@ -13,20 +18,61 @@ from app.rag.embeddings import EmbeddingClient
 from app.rag.llm import LangChainLLM
 from app.rag.qdrant import QdrantIndex
 from app.rag.retrieval import RetrievalService
+from app.rag.sparse import FastEmbedSparseEmbedder
+
+_rag: tuple[RagService, EmbeddingClient, QdrantIndex] | None = None
+
+
+def _build(settings: Settings) -> tuple[RagService, EmbeddingClient, QdrantIndex]:
+    """Собрать сервис и сетевые ресурсы, которые надо закрыть при остановке."""
+    embedder = EmbeddingClient(settings)
+    index = QdrantIndex(url=settings.QDRANT_URL, collection=settings.QDRANT_COLLECTION)
+    # Sparse-эмбеддер общий: веса BM25-модели грузятся один раз на процесс,
+    # а не на каждый поиск (review-action-plan, п. 11).
+    sparse = FastEmbedSparseEmbedder(settings)
+    service = RagService(
+        retrieval=RetrievalService(
+            embedder=embedder, index=index, settings=settings, sparse_embedder=sparse
+        ),
+        llm=LangChainLLM(settings),
+        settings=settings,
+    )
+    return service, embedder, index
+
+
+async def _close(embedder: EmbeddingClient, index: QdrantIndex) -> None:
+    await embedder.aclose()
+    await index.close()
+
+
+def get_rag_service(settings: Settings | None = None) -> RagService:
+    """Синглтон процесса: ресурсы создаются один раз и живут до shutdown.
+
+    Настройки первого вызова фиксируются; в процессе они и так едины
+    (`get_settings()` под `lru_cache`).
+    """
+    global _rag
+    if _rag is None:
+        _rag = _build(settings or get_settings())
+    return _rag[0]
+
+
+async def shutdown_rag_service() -> None:
+    """Закрыть сетевые клиенты синглтона и сбросить его (lifespan, тесты)."""
+    global _rag
+    if _rag is None:
+        return
+    _, embedder, index = _rag
+    _rag = None
+    await _close(embedder, index)
 
 
 @asynccontextmanager
 async def build_rag_service(settings: Settings | None = None) -> AsyncIterator[RagService]:
-    """Создать сервис ответа и освободить сетевые клиенты после работы."""
+    """Создать сервис со свежими ресурсами и освободить их после работы."""
     settings = settings or get_settings()
-    embedder = EmbeddingClient(settings)
-    index = QdrantIndex(url=settings.QDRANT_URL, collection=settings.QDRANT_COLLECTION)
+    service, embedder, index = _build(settings)
     try:
-        yield RagService(
-            retrieval=RetrievalService(embedder=embedder, index=index, settings=settings),
-            llm=LangChainLLM(settings),
-            settings=settings,
-        )
+        yield service
     finally:
-        await embedder.aclose()
-        await index.close()
+        await _close(embedder, index)

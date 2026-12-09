@@ -1,0 +1,76 @@
+"""Сборка RAG-сервиса: синглтон процесса, shutdown и свежие ресурсы CLI (п. 11).
+
+HTTP-эндпоинты используют `get_rag_service()` (один сервис на процесс,
+закрытие в lifespan); CLI/eval — `build_rag_service()` (свежие ресурсы на
+прогон). Сетевые клиенты подменяются фейками: реальные httpx/Qdrant-клиенты
+ленивые, но close должен вызываться именно OUR кодом.
+"""
+
+import pytest
+from app.services import rag_answer
+
+
+class _FakeEmbedder:
+    def __init__(self, settings):
+        self.closed = False
+
+    async def aclose(self):
+        self.closed = True
+
+
+class _FakeIndex:
+    def __init__(self, **kwargs):
+        self.closed = False
+
+    async def close(self):
+        self.closed = True
+
+
+@pytest.fixture(autouse=True)
+async def _reset_singleton():
+    """Не оставлять состояние синглтона между тестами."""
+    yield
+    await rag_answer.shutdown_rag_service()
+
+
+@pytest.fixture
+def fake_resources(monkeypatch):
+    monkeypatch.setattr(rag_answer, "EmbeddingClient", _FakeEmbedder)
+    monkeypatch.setattr(rag_answer, "QdrantIndex", _FakeIndex)
+
+
+async def test_get_rag_service_reuses_singleton(fake_resources):
+    first = rag_answer.get_rag_service()
+    second = rag_answer.get_rag_service()
+
+    assert first is second
+
+
+async def test_shutdown_closes_resources_and_resets(fake_resources):
+    service = rag_answer.get_rag_service()
+    embedder = service.retrieval.embedder
+    index = service.retrieval.index
+
+    await rag_answer.shutdown_rag_service()
+
+    assert embedder.closed
+    assert index.closed
+    assert rag_answer.get_rag_service() is not service
+
+
+async def test_build_rag_service_closes_fresh_resources(fake_resources):
+    async with rag_answer.build_rag_service() as service:
+        embedder = service.retrieval.embedder
+        index = service.retrieval.index
+
+    assert embedder.closed
+    assert index.closed
+
+
+async def test_build_rag_service_does_not_touch_singleton(fake_resources):
+    singleton = rag_answer.get_rag_service()
+
+    async with rag_answer.build_rag_service():
+        pass
+
+    assert rag_answer.get_rag_service() is singleton

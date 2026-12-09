@@ -31,6 +31,7 @@ from app.core.logging import configure_logging
 from app.core.request_id import RequestIDMiddleware
 from app.core.security_headers import SecurityHeadersMiddleware, security_headers
 from app.db.session import get_sessionmaker
+from app.services.rag_answer import shutdown_rag_service
 from app.services.session_cleanup import session_cleanup_loop, wait_stopped
 from app.web.router import BASE_DIR as WEB_DIR
 from app.web.router import router as web_router
@@ -158,6 +159,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         task.cancel()
         await wait_stopped(task)
+        await shutdown_rag_service()
 
 
 def create_app() -> FastAPI:
