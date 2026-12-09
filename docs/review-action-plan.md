@@ -63,10 +63,10 @@
   Решение: `Source` получает `marker_no` (номер фрагмента); клиент отображает номер маркера и мапит клик по `marker_no`, `source_no` остаётся сквозным 1…N (контракт снимка).
   Сделано: change `fix-citation-marker-mapping` (архив `2026-12-09-fix-citation-marker-mapping`) — `Source.marker_no`, клиент `chat.js` (id/отображение/клик по `marker_no`, fallback `source_no` для старых снимков), спеки `rag-answering`/`api-contracts`/`conversations`/`web-chat`; тесты `test_citations` + конструкторы `Source`; pytest 401 passed, ruff чист.
 
-- [ ] **9. `_is_no_answer`: подстрочное совпадение с шаблоном отказа уничтожает grounded-ответ** — `app/rag/answer.py:40–46,145–152`
+- [x] **9. `_is_no_answer`: подстрочное совпадение с шаблоном отказа уничтожает grounded-ответ** — `app/rag/answer.py:40–46,145–152`
   Проблема: `template in normalized` применяется ко всему тексту; ответ «нет отдельного ГОСТ по X; согласно [3] …» целиком заменяется на NO_ANSWER_MESSAGE.
   Рекомендация: проверять шаблоны только в начале ответа / при отсутствии маркеров `[n]`, либо требовать покрытия практически всего текста.
-  Сделано: —
+  Сделано: change `fix-refusal-template-detection` (коммит `4aafd7c`) — `_is_no_answer(body, *, grounded)`: шаблоны отказа проверяются только при отсутствии валидных источников (grounded=False), длина/пустота/сентинел — безусловно; дельта спеки `rag-answering` («Пустой ответ»: сценарий «Шаблон отказа» уточнён, добавлен «Оговорка в ответе с цитатами»); тесты: grounded-оговорка с цитатой сохраняется, отказ с невалидным маркером остаётся `no_answer`; полный pytest зелёный, ruff чист.
 
 - [ ] **10. Хрупкая обработка ошибок эмбеддингов** — `app/rag/embeddings.py:72–85`, `app/rag/retrieval.py:113`
   Проблема: ретраи только для 429/5xx; таймаут/reset connection валят сразу; `JSONDecodeError`/`KeyError` не обёрнуты в `EmbeddingError` → в SSE уходит `internal_error` вместо `service_unavailable`; `embed_query` вне try/except.
