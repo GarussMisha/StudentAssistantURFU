@@ -1,5 +1,6 @@
 """Эмбеддинги: батчи, повторы на 429/5xx, исчерпание попыток, терминальный close."""
 
+import asyncio
 import json
 
 import httpx
@@ -19,6 +20,21 @@ def _ok(count: int) -> httpx.Response:
             "data": [
                 {"object": "embedding", "index": index, "embedding": [0.1, 0.2, 0.3]}
                 for index in range(count)
+            ],
+            "model": "test-embedding",
+            "usage": {"prompt_tokens": 1, "total_tokens": 1},
+        },
+    )
+
+
+def _vectors(values: list[float]) -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={
+            "object": "list",
+            "data": [
+                {"object": "embedding", "index": index, "embedding": [value]}
+                for index, value in enumerate(values)
             ],
             "model": "test-embedding",
             "usage": {"prompt_tokens": 1, "total_tokens": 1},
@@ -165,6 +181,127 @@ async def test_batches_are_limited_to_32():
     second_payload = json.loads(route.calls[1].request.content)
     assert len(first_payload["input"]) == 32
     assert len(second_payload["input"]) == 5
+
+
+@respx.mock
+async def test_batch_size_is_configurable(monkeypatch):
+    monkeypatch.setenv("EMBEDDING_BATCH_SIZE", "10")
+    route = respx.post(URL).mock(side_effect=[_ok(10), _ok(10), _ok(5)])
+
+    vectors = await EmbeddingClient().embed_documents([f"text-{index}" for index in range(25)])
+
+    assert len(vectors) == 25
+    assert route.call_count == 3
+    sizes = [len(json.loads(call.request.content)["input"]) for call in route.calls]
+    assert sizes == [10, 10, 5]
+
+
+@respx.mock
+async def test_concurrent_batches_preserve_order(monkeypatch):
+    monkeypatch.setenv("EMBEDDING_BATCH_SIZE", "2")
+    monkeypatch.setenv("EMBEDDING_CONCURRENCY", "4")
+
+    async def respond(request):
+        payload = json.loads(request.content)
+        values = [float(int(text.split("-")[1])) for text in payload["input"]]
+        # Более ранний батч отвечает позже: порядок завершения обратен порядку
+        # батчей, поэтому тест поймал бы сборку по времени завершения.
+        await asyncio.sleep(0.02 * (4 - int(values[0]) // 2))
+        return _vectors(values)
+
+    respx.post(URL).mock(side_effect=respond)
+
+    vectors = await EmbeddingClient().embed_documents([f"text-{index}" for index in range(7)])
+
+    assert [int(vector[0]) for vector in vectors] == list(range(7))
+
+
+@respx.mock
+async def test_empty_input_returns_empty():
+    route = respx.post(URL).mock(return_value=_ok(1))
+
+    vectors = await EmbeddingClient().embed_documents([])
+
+    assert vectors == []
+    assert route.call_count == 0
+
+
+@respx.mock
+async def test_concurrency_limit_is_respected(monkeypatch):
+    monkeypatch.setenv("EMBEDDING_BATCH_SIZE", "1")
+    monkeypatch.setenv("EMBEDDING_CONCURRENCY", "2")
+
+    in_flight = 0
+    peak = 0
+    lock = asyncio.Lock()
+
+    async def respond(request):
+        nonlocal in_flight, peak
+        async with lock:
+            in_flight += 1
+            peak = max(peak, in_flight)
+        await asyncio.sleep(0.01)
+        async with lock:
+            in_flight -= 1
+        payload = json.loads(request.content)
+        return _vectors([float(len(payload["input"]))])
+
+    respx.post(URL).mock(side_effect=respond)
+
+    vectors = await EmbeddingClient().embed_documents([f"text-{index}" for index in range(6)])
+
+    assert len(vectors) == 6
+    assert peak == 2
+
+
+@respx.mock
+async def test_concurrency_one_is_sequential(monkeypatch):
+    monkeypatch.setenv("EMBEDDING_BATCH_SIZE", "1")
+    monkeypatch.setenv("EMBEDDING_CONCURRENCY", "1")
+
+    in_flight = 0
+    peak = 0
+    lock = asyncio.Lock()
+
+    async def respond(request):
+        nonlocal in_flight, peak
+        async with lock:
+            in_flight += 1
+            peak = max(peak, in_flight)
+        await asyncio.sleep(0.001)
+        async with lock:
+            in_flight -= 1
+        return _vectors([1.0])
+
+    respx.post(URL).mock(side_effect=respond)
+
+    vectors = await EmbeddingClient().embed_documents(["a", "b", "c"])
+
+    assert len(vectors) == 3
+    assert peak == 1
+
+
+@respx.mock
+async def test_error_cancels_remaining_batches(monkeypatch):
+    """Последовательный режим: сбой первого батча не добивает остальные."""
+    monkeypatch.setenv("EMBEDDING_BATCH_SIZE", "1")
+    monkeypatch.setenv("EMBEDDING_CONCURRENCY", "1")
+    route = respx.post(URL).mock(return_value=httpx.Response(400, json={"error": "bad"}))
+
+    with pytest.raises(EmbeddingError):
+        await EmbeddingClient().embed_documents(["a", "b", "c"])
+
+    assert route.call_count == 1
+
+
+@respx.mock
+async def test_concurrent_batch_failure_raises(monkeypatch):
+    monkeypatch.setenv("EMBEDDING_BATCH_SIZE", "1")
+    monkeypatch.setenv("EMBEDDING_CONCURRENCY", "2")
+    respx.post(URL).mock(side_effect=[_ok(1), httpx.Response(400, json={"error": "bad request"})])
+
+    with pytest.raises(EmbeddingError):
+        await EmbeddingClient().embed_documents(["alpha", "beta"])
 
 
 @respx.mock

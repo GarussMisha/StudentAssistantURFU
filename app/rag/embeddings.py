@@ -1,8 +1,10 @@
 """Клиент эмбеддингов: OpenAI-совместимый `/embeddings` через httpx.
 
-Батчи по 32, до трёх повторов (четыре попытки) с задержками 1/2/4 с на 429,
-5xx и сетевые сбои (таймаут, обрыв соединения); нестандартный ответ
-провайдера (не-JSON, отсутствующий или нечисловой `embedding`) и битый URL
+Батчи размером `EMBEDDING_BATCH_SIZE` (по умолчанию 32), одновременно не более
+`EMBEDDING_CONCURRENCY` (по умолчанию 1 — последовательно); порядок векторов
+совпадает с порядком текстов. До трёх повторов (четыре попытки) с задержками
+1/2/4 с на 429, 5xx и сетевые сбои (таймаут, обрыв соединения); нестандартный
+ответ провайдера (не-JSON, отсутствующий или нечисловой `embedding`) и битый URL
 (`httpx.InvalidURL`) — сразу `EmbeddingError` без ретраев.
 Таймаут из `EMBEDDING_TIMEOUT_SECONDS` (04 FR-8).
 
@@ -22,7 +24,6 @@ from app.core.config import Settings, get_settings
 
 logger = structlog.get_logger(__name__)
 
-BATCH_SIZE = 32
 RETRY_DELAYS = (1.0, 2.0, 4.0)
 RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
 
@@ -45,6 +46,8 @@ class EmbeddingClient:
         self._api_key = settings.EMBEDDING_API_KEY
         self.timeout = settings.EMBEDDING_TIMEOUT_SECONDS
         self.query_prefix = settings.EMBEDDING_QUERY_PREFIX
+        self.batch_size = max(1, settings.EMBEDDING_BATCH_SIZE)
+        self.concurrency = max(1, settings.EMBEDDING_CONCURRENCY)
         self._client = client
         self._closed = False
 
@@ -156,11 +159,44 @@ class EmbeddingClient:
         )
 
     async def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
-        """Посчитать эмбеддинги для всех текстов батчами по 32."""
+        """Посчитать эмбеддинги для всех текстов батчами.
+
+        Батчи отправляются одновременно, но не более `EMBEDDING_CONCURRENCY` в
+        полёте; порядок векторов совпадает с порядком входных текстов. При сбое
+        любого батча оставшиеся отменяются — как и при последовательном обходе,
+        документ падает, не добивая все оставшиеся запросы.
+        """
+        if not texts:
+            return []
+        batches = [
+            (number, list(texts[start : start + self.batch_size]))
+            for number, start in enumerate(range(0, len(texts), self.batch_size), start=1)
+        ]
+        semaphore = asyncio.Semaphore(self.concurrency)
+        results: list[list[list[float]]] = [[] for _ in batches]
+        stop = False
+
+        async def run_batch(index: int, number: int, batch: list[str]) -> None:
+            nonlocal stop
+            async with semaphore:
+                if stop:
+                    return
+                try:
+                    results[index] = await self._embed_batch(batch, number)
+                except Exception:
+                    stop = True
+                    raise
+
+        try:
+            async with asyncio.TaskGroup() as group:
+                for index, (number, batch) in enumerate(batches):
+                    group.create_task(run_batch(index, number, batch))
+        except ExceptionGroup as error:
+            raise error.exceptions[0] from None
+
         vectors: list[list[float]] = []
-        for number, start in enumerate(range(0, len(texts), BATCH_SIZE), start=1):
-            batch = texts[start : start + BATCH_SIZE]
-            vectors.extend(await self._embed_batch(batch, number))
+        for batch_vectors in results:
+            vectors.extend(batch_vectors)
         return vectors
 
     async def embed_query(self, text: str) -> list[float]:

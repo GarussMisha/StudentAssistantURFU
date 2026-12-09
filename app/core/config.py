@@ -1,6 +1,7 @@
 """Конфигурация приложения — единственный источник настроек из окружения.
 
-Контракт переменных: docs/research/03-cross-cutting-contracts.md §5.4.
+Полный перечень переменных и значений по умолчанию — `.env.example`;
+исторический справочник — docs/research/03-cross-cutting-contracts.md §5.4.
 Значения не хардкодятся в коде: адреса, ключи и модели меняются только в `.env`.
 """
 
@@ -44,6 +45,11 @@ class Settings(BaseSettings):
     EMBEDDING_MODEL: str
     EMBEDDING_TIMEOUT_SECONDS: int = 60
     EMBEDDING_QUERY_PREFIX: str = ""
+    # Размер батча и число одновременных запросов к /embeddings при индексации.
+    # Дефолты 32 и 1 сохраняют прежнее последовательное поведение; для удалённого
+    # API можно поднять EMBEDDING_CONCURRENCY, локальная модель часто последовательна.
+    EMBEDDING_BATCH_SIZE: int = 32
+    EMBEDDING_CONCURRENCY: int = 1
 
     # ==== Гибридный поиск (dense + sparse BM25) ====
     HYBRID_ENABLED: bool = True
