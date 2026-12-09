@@ -271,7 +271,7 @@ body.drawer-open { overflow: hidden; }
 .msg.user .bubble {
   background: var(--brand-solid);
   color: var(--on-brand);
-  border-radius: 16px 16px 4px 16px;
+  border-radius: 28px 28px 28px 28px;
   padding: 10px 14px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -280,7 +280,7 @@ body.drawer-open { overflow: hidden; }
 .msg.assistant .bubble {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 4px 16px 16px 16px;
+  border-radius: 28px 28px 28px 28px;
   padding: 14px 16px;
 }
 .msg.streaming .bubble { border-style: dashed; }
@@ -397,6 +397,30 @@ body.drawer-open { overflow: hidden; }
   top: auto;
   bottom: 12.5px;
   transform: none;
+}
+
+/* Нативную прокрутку многострочного поля скрываем: её полоса всегда занимает всю
+   высоту поля, поэтому отступ от краёв через ::-webkit-scrollbar не сделать.
+   Вместо неё рисуем кастомный индикатор (.scroll-indicator) с отступом 10px
+   сверху и 50px снизу от поля — положение и высота задаются в chat.js. */
+.composer-field.multiline textarea {
+  scrollbar-width: none;
+}
+.composer-field.multiline textarea::-webkit-scrollbar {
+  width: 0;
+}
+.scroll-indicator {
+  position: absolute;
+  right: 1px;
+  width: 5px;
+  border-radius: 6px;
+  background: var(--brand-solid);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+.scroll-indicator.visible {
+  opacity: 1;
 }
 
 /* ---------- Toast ---------- */

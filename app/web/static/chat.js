@@ -33,6 +33,7 @@
     field: $(".composer-field"),
     question: $("#question"),
     send: $("#send-button"),
+    scrollIndicator: $("#scroll-indicator"),
     limit: $("#limit-notice"),
     limitNewChat: $("#limit-new-chat"),
     heading: $("#chat-heading-title"),
@@ -92,6 +93,40 @@
       singleLineHeight = els.question.scrollHeight;
     }
     els.field.classList.toggle("multiline", els.question.scrollHeight > singleLineHeight + 2);
+    updateScrollIndicator();
+  }
+
+  // Кастомный индикатор прокрутки многострочного поля. Нативную прокрутку скрываем
+  // (её полоса всегда на всю высоту поля), а этот ползунок рисуем с отступом 10px
+  // сверху и 50px снизу от поля (снизу — чтобы индикатор не доходил до кнопки
+  // отправки). Высота — по видимой доле содержимого, положение — по текущему скроллу.
+  const SCROLL_INSET_TOP = 10;
+  const SCROLL_INSET_BOTTOM = 50;
+  const SCROLL_THUMB_MIN = 24;
+
+  function updateScrollIndicator() {
+    const ta = els.question;
+    const indicator = els.scrollIndicator;
+    if (!indicator) return;
+    const scrollHeight = ta.scrollHeight;
+    const clientHeight = ta.clientHeight;
+    // Прокрутки нет (контент помещается) — индикатор скрыт.
+    if (scrollHeight <= clientHeight + 1) {
+      indicator.classList.remove("visible");
+      return;
+    }
+    const trackHeight = Math.max(
+      0,
+      els.field.clientHeight - SCROLL_INSET_TOP - SCROLL_INSET_BOTTOM,
+    );
+    const scrollRange = scrollHeight - clientHeight;
+    let thumbHeight = Math.round((clientHeight / scrollHeight) * trackHeight);
+    thumbHeight = Math.min(Math.max(thumbHeight, SCROLL_THUMB_MIN), trackHeight);
+    const travel = Math.max(0, trackHeight - thumbHeight);
+    const top = SCROLL_INSET_TOP + (ta.scrollTop / scrollRange) * travel;
+    indicator.style.height = `${thumbHeight}px`;
+    indicator.style.top = `${top}px`;
+    indicator.classList.add("visible");
   }
 
   function closeDrawer() {
@@ -953,6 +988,7 @@
       else els.composer.requestSubmit();
     });
     els.question.addEventListener("input", autosize);
+    els.question.addEventListener("scroll", updateScrollIndicator);
     els.question.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
@@ -969,6 +1005,18 @@
       () => {
         followBottom = isNearBottom();
         if (scrollRoot().scrollTop < 80) loadOlder();
+      },
+      { passive: true },
+    );
+
+    // При ресайзе окна меняется ширина поля → переносы строк и scrollHeight, поэтому
+    // пересчитываем высоту поля и индикатор прокрутки (с дебаунсом).
+    let resizeTimer = 0;
+    window.addEventListener(
+      "resize",
+      () => {
+        window.clearTimeout(resizeTimer);
+        resizeTimer = window.setTimeout(autosize, 120);
       },
       { passive: true },
     );
