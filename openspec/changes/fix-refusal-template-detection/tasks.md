@@ -15,6 +15,7 @@
 
 ## 3. Проверка и применение
 
-- [ ] 3.1 `uv run python -m pytest` и `uv run python -m ruff check app tests scripts eval` — зелёные
-- [ ] 3.2 Архивация change; закрыть пункт 9 в `docs/review-action-plan.md`
-- [ ] 3.3 Ревью-субагент `reviewer` — проход, 🟡/🔴 закрыты
+- [x] 3.1 `uv run python -m pytest` и `uv run python -m ruff check app tests scripts eval` — зелёные
+- [x] 3.2 Архивация change; закрыть пункт 9 в `docs/review-action-plan.md`
+- [x] 3.3 Ревью-субагент `reviewer` — проход: «готово к приёмке», 🔴 нет;
+  🟡 FR-9 закрыт правкой `docs/research/05-rag-answering.md`
