@@ -52,6 +52,9 @@ def test_chat_page_renders_shell(monkeypatch):
     assert 'id="chat-list"' in response.text
     assert 'href="/static/app.css"' in response.text
     assert 'src="/static/chat.js"' in response.text
+    assert 'src="/static/theme.js"' in response.text
+    assert 'id="theme-toggle"' in response.text
+    assert 'content="light dark"' in response.text
     assert 'data-timezone="Asia/Yekaterinburg"' in response.text
     assert 'id="kb-banner"' in response.text
     assert "База знаний пока не проиндексирована" in response.text
@@ -76,9 +79,13 @@ def test_static_assets_are_served():
 
     css = client.get("/static/app.css")
     js = client.get("/static/chat.js")
+    theme = client.get("/static/theme.js")
 
     assert css.status_code == 200
     assert css.headers["content-type"].startswith("text/css")
     assert js.status_code == 200
     assert "javascript" in js.headers["content-type"]
     assert "postMessage" in js.text
+    assert theme.status_code == 200
+    assert "javascript" in theme.headers["content-type"]
+    assert "localStorage" in theme.text

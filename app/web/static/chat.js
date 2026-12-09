@@ -257,8 +257,21 @@
     }
   }
 
+  // Прокручивается не .messages (он растягивается по высоте), а вся страница.
+  let followBottom = true;
+
+  function scrollRoot() {
+    return document.scrollingElement || document.documentElement;
+  }
+
+  function isNearBottom(threshold = 140) {
+    const root = scrollRoot();
+    return root.scrollHeight - root.scrollTop - root.clientHeight <= threshold;
+  }
+
   function scrollToBottom() {
-    els.messages.scrollTo({ top: els.messages.scrollHeight, behavior: "smooth" });
+    if (!followBottom) return;
+    window.scrollTo({ top: scrollRoot().scrollHeight, behavior: "auto" });
   }
 
   function addUserBubble(text) {
@@ -270,6 +283,8 @@
     bubble.textContent = text;
     wrap.append(bubble);
     els.messages.append(wrap);
+    // Новое сообщение пользователя всегда показываем, даже если он читал историю выше.
+    followBottom = true;
     scrollToBottom();
   }
 
@@ -580,8 +595,9 @@
     if (state.oldestSeq == null) return;
     const token = state.loadToken;
     state.historyLoading = true;
-    const heightBefore = els.messages.scrollHeight;
-    const topBefore = els.messages.scrollTop;
+    const root = scrollRoot();
+    const heightBefore = root.scrollHeight;
+    const topBefore = root.scrollTop;
     try {
       const response = await fetch(
         `/api/chats/${state.chatId}/messages?limit=20&before_seq=${state.oldestSeq}`,
@@ -601,7 +617,7 @@
         ? state.historyButton.nextSibling
         : els.messages.firstChild;
       els.messages.insertBefore(fragment, anchor);
-      els.messages.scrollTop = topBefore + (els.messages.scrollHeight - heightBefore);
+      root.scrollTop = topBefore + (root.scrollHeight - heightBefore);
       state.oldestSeq = data.oldest_seq;
       state.historyHasMore = Boolean(data.has_more);
       updateHistoryButton();
@@ -647,8 +663,10 @@
       updateHistoryButton();
       const chat = state.chats.find((item) => item.id === chatId);
       els.heading.textContent = chat?.title || "URFU Agent";
-      scrollToBottom();
+      // Сначала закрываем мобильное меню (оно блокирует прокрутку body), затем скроллим.
       closeDrawer();
+      followBottom = true;
+      scrollToBottom();
     } catch (error) {
       if (token !== state.loadToken) return;
       els.messages.replaceChildren();
@@ -676,6 +694,7 @@
     state.currentQuestion = "";
     state.currentAssistant = null;
     state.currentSources = [];
+    followBottom = true;
     clearHistoryControls();
     resetLimit();
     els.messages.innerHTML = startScreenHtml;
@@ -926,9 +945,14 @@
     els.overlay.addEventListener("click", closeDrawer);
     els.menuCollapse?.addEventListener("click", toggleCollapse);
 
-    els.messages.addEventListener("scroll", () => {
-      if (els.messages.scrollTop < 80) loadOlder();
-    });
+    window.addEventListener(
+      "scroll",
+      () => {
+        followBottom = isNearBottom();
+        if (scrollRoot().scrollTop < 80) loadOlder();
+      },
+      { passive: true },
+    );
 
     els.messages.addEventListener("click", (event) => {
       const example = event.target.closest(".example");
