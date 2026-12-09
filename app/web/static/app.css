@@ -295,15 +295,45 @@ body.drawer-open { overflow: hidden; }
 .bubble blockquote { margin: 6px 0; padding: 6px 12px; border-left: 4px solid var(--warning); background: var(--warning-bg); border-radius: 6px; }
 .bubble a { overflow-wrap: anywhere; }
 
+/* Точка-маркер цитаты: малый полупрозрачный кружок-суперскрипт в цвет
+   бренда; при hover/focus — полная прозрачность и мягкое поле --brand-soft. */
 .citation {
   border: 0;
-  padding: 0 2px;
-  background: transparent;
-  color: var(--brand);
-  font-weight: 700;
-  border-radius: 4px;
+  padding: 0;
+  margin: 0 2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--brand);
+  opacity: 0.45;
+  vertical-align: super;
+  cursor: pointer;
+  transition: opacity 0.12s ease, box-shadow 0.12s ease;
 }
-.citation:hover { background: var(--brand-soft); }
+.citation:hover,
+.citation:focus-visible {
+  opacity: 1;
+  box-shadow: 0 0 0 3px var(--brand-soft);
+}
+
+/* Всплывашка маркера-точки: единый плавающий элемент (позиционирует JS),
+   обе темы через существующие переменные; pointer-events: none — тултип
+   не перехватывает наведение; overflow-wrap — перенос длинных названий. */
+.citation-tooltip {
+  position: fixed;
+  z-index: 40;
+  max-width: 320px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.4;
+  pointer-events: none;
+  overflow-wrap: anywhere;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.18);
+}
 
 .answer-actions { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
 .answer-action {
@@ -653,6 +683,8 @@ body.modal-open { overflow: hidden; }
 }
 .rating { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; }
 .rating-actions { display: flex; gap: 8px; }
+/* Кнопка «Комментарий» — компактный вторичный стиль в ряд с кнопками оценок. */
+.rating-comment-button { padding: 8px 14px; font-size: 13px; white-space: nowrap; }
 .rating-button {
   display: inline-grid;
   place-items: center;
@@ -670,9 +702,10 @@ body.modal-open { overflow: hidden; }
   color: var(--brand);
 }
 .rating-button[aria-pressed="true"] .rating-icon { fill: currentColor; }
-.rating-comment { display: flex; align-items: flex-end; gap: 8px; }
+.rating-comment { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; }
 .rating-comment textarea {
   flex: 1;
+  min-width: 160px;
   min-height: 42px;
   max-height: 120px;
   resize: vertical;
@@ -684,3 +717,7 @@ body.modal-open { overflow: hidden; }
   background: var(--surface);
   color: var(--text);
 }
+/* Кнопки «Отправить»/«Отменить» — компактный размер дизайн-системных
+   .primary-button/.secondary-button; на узких экранах ряд переносится под поле. */
+.rating-comment-actions { display: flex; gap: 8px; margin-left: auto; }
+.rating-comment-actions button { padding: 8px 14px; font-size: 13px; white-space: nowrap; }

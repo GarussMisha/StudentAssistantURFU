@@ -219,21 +219,3 @@ async def test_rating_api_errors(db):
     assert too_long.status_code == 422
     assert invalid.status_code == 422
     assert no_csrf.status_code == 403
-
-
-def test_chat_js_has_rating_and_lazy_history_handlers():
-    from pathlib import Path
-
-    root = Path(__file__).resolve().parents[1]
-    script = (root / "app" / "web" / "static" / "chat.js").read_text(encoding="utf-8")
-
-    assert "Лайк" in script
-    assert "Дизлайк" in script
-    assert "rating-icon" in script
-    assert "<svg" in script
-    assert "/rating" in script
-    assert "loadOlder" in script
-    assert "before_seq" in script
-    assert "Загрузить ещё" in script
-    assert "csrf-token" in script
-    assert "/auth?next=" in script

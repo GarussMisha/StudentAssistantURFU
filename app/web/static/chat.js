@@ -403,7 +403,50 @@
     bubble.append(actions);
   }
 
-  function enhanceCitations(wrap, messageId) {
+  // Всплывашка маркера-точки: один плавающий элемент на всю страницу,
+  // позиционируется фиксированно рядом с точкой. Показ — при наведении и
+  // фокусе с клавиатуры; скрытие — при уходе курсора, потере фокуса,
+  // скролле и ресайзе (позиция устаревает).
+  let citationTooltip = null;
+
+  function showCitationTooltip(dot) {
+    if (!citationTooltip) {
+      citationTooltip = document.createElement("div");
+      citationTooltip.className = "citation-tooltip";
+      citationTooltip.setAttribute("role", "tooltip");
+      document.body.append(citationTooltip);
+    }
+    const tooltip = citationTooltip;
+    tooltip.textContent =
+      `${dot.dataset.markerNo} · ${dot.dataset.sourceTitle} · ${dot.dataset.sourceType}`;
+    tooltip.hidden = false;
+    const rect = dot.getBoundingClientRect();
+    const tip = tooltip.getBoundingClientRect();
+    const gap = 8;
+    // По умолчанию сверху; если сверху мало места — снизу.
+    let top = rect.top - tip.height - gap;
+    if (top < 4) top = rect.bottom + gap;
+    // По горизонтали — по центру точки, с клампом в пределах вьюпорта.
+    let left = rect.left + rect.width / 2 - tip.width / 2;
+    left = Math.min(Math.max(left, 4), window.innerWidth - tip.width - 4);
+    tooltip.style.top = `${top}px`;
+    tooltip.style.left = `${left}px`;
+  }
+
+  function hideCitationTooltip() {
+    if (citationTooltip) citationTooltip.hidden = true;
+  }
+
+  function enhanceCitations(wrap, messageId, sources) {
+    // Карта marker_no → source: маркер с источником рендерится точкой-маркером,
+    // маркер без источника (невалидный номер или превышение MAX_SOURCES)
+    // остаётся обычным текстом. Ключ совпадает с renderSources
+    // (marker_no ?? source_no).
+    const byMarker = new Map();
+    (sources || []).forEach((source) => {
+      const markerNo = source.marker_no ?? source.source_no;
+      if (markerNo != null) byMarker.set(String(markerNo), source);
+    });
     const walker = document.createTreeWalker(wrap, NodeFilter.SHOW_TEXT, {
       acceptNode(node) {
         if (node.parentElement?.closest("a, code, pre")) return NodeFilter.FILTER_REJECT;
@@ -417,16 +460,45 @@
     nodes.forEach((node) => {
       const fragment = document.createDocumentFragment();
       let last = 0;
-      const text = node.nodeValue || "";
+      // Знак препинания сразу за маркером («… предложение [1].») переносится
+      // перед ним: «… предложение. [1]» — точка-маркер встаёт после знака.
+      // Переносим только серии маркеров, у которых все номера имеют источник,
+      // чтобы не переписывать текст невалидных маркеров; не переносим, если
+      // перед маркером уже стоит знак препинания («Пример: [1]:» не даёт
+      // «Пример:: [1]») или начинается строка.
+      const raw = node.nodeValue || "";
+      const text = raw.replace(
+        /([ \t]*)((?:\[\d{1,2}\])(?:[ \t]*\[\d{1,2}\])*)([.!?,:;])/g,
+        (match, space, run, punct, offset) => {
+          const numbers = run.match(/\d{1,2}/g) || [];
+          if (!numbers.every((number) => byMarker.has(number))) return match;
+          if (/[.!?,:;\r\n]/.test(raw[offset - 1] || "")) return match;
+          return `${punct}${space}${run}`;
+        },
+      );
       text.replace(/\[(\d{1,2})\]/g, (match, number, offset) => {
         if (offset > last) fragment.append(text.slice(last, offset));
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "citation";
-        button.textContent = match;
-        button.dataset.messageId = String(messageId);
-        button.dataset.markerNo = number;
-        fragment.append(button);
+        const source = byMarker.get(number);
+        if (source) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "citation";
+          button.dataset.messageId = String(messageId);
+          button.dataset.markerNo = number;
+          button.dataset.sourceTitle = source.document_title || "Документ";
+          button.dataset.sourceType = source.material_type || "материал";
+          button.setAttribute(
+            "aria-label",
+            `Источник ${number}: ${button.dataset.sourceTitle} (${button.dataset.sourceType})`,
+          );
+          button.addEventListener("mouseenter", () => showCitationTooltip(button));
+          button.addEventListener("mouseleave", hideCitationTooltip);
+          button.addEventListener("focusin", () => showCitationTooltip(button));
+          button.addEventListener("focusout", hideCitationTooltip);
+          fragment.append(button);
+        } else {
+          fragment.append(match);
+        }
         last = offset + match.length;
         return match;
       });
@@ -497,6 +569,10 @@
     dislike.className = "rating-button";
     dislike.setAttribute("aria-label", "Дизлайк");
     dislike.innerHTML = THUMB_DOWN_ICON;
+    const commentBtn = document.createElement("button");
+    commentBtn.type = "button";
+    commentBtn.className = "secondary-button rating-comment-button";
+    commentBtn.textContent = "Комментарий";
     const panel = document.createElement("div");
     panel.className = "rating-comment";
     const textarea = document.createElement("textarea");
@@ -506,19 +582,36 @@
     textarea.setAttribute("aria-label", "Комментарий к оценке");
     const submit = document.createElement("button");
     submit.type = "button";
-    submit.className = "link-button";
+    submit.className = "primary-button";
     submit.textContent = "Отправить";
-    panel.append(textarea, submit);
-    actions.append(like, dislike);
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "secondary-button";
+    cancel.textContent = "Отменить";
+    const buttons = document.createElement("div");
+    buttons.className = "rating-comment-actions";
+    buttons.append(submit, cancel);
+    panel.append(textarea, buttons);
+    actions.append(like, dislike, commentBtn);
     box.append(actions, panel);
 
     let current = rating?.value || null;
-    textarea.value = rating?.comment || "";
+    let savedComment = rating?.comment || "";
+    // Окно комментария скрыто по умолчанию; открывается кнопкой «Комментарий».
+    let commentOpen = false;
+    // Номер последнего запроса оценки: ответ устаревших запросов игнорируется,
+    // чтобы быстрый клик «снял → поменял» не рассинхронизировал UI и сервер.
+    let lastReq = 0;
+    // Число запросов оценки в полёте: пока они идут, «Отправить» комментария
+    // блокируется, чтобы не отправить устаревшее значение оценки.
+    let ratingInFlight = 0;
+    textarea.value = savedComment;
 
     function paint() {
       like.setAttribute("aria-pressed", current === "like" ? "true" : "false");
       dislike.setAttribute("aria-pressed", current === "dislike" ? "true" : "false");
-      panel.hidden = !current;
+      commentBtn.hidden = !current;
+      panel.hidden = !commentOpen;
     }
 
     async function send(value, comment) {
@@ -541,19 +634,60 @@
     }
 
     async function choose(value) {
-      const data = await send(value, textarea.value);
-      if (!data) return;
-      current = data.value;
-      paint();
-      showToast("Оценка сохранена", "ok");
-      if (current) textarea.focus();
+      const req = ++lastReq;
+      ratingInFlight += 1;
+      try {
+        if (value === current) {
+          // Повторное нажатие той же оценки снимает её вместе с комментарием.
+          const data = await send(null, null);
+          if (!data || req !== lastReq) return;
+          current = null;
+          savedComment = "";
+          commentOpen = false;
+          textarea.value = "";
+          paint();
+          showToast("Оценка снята", "ok");
+          return;
+        }
+        const data = await send(value, textarea.value);
+        if (!data || req !== lastReq) return;
+        current = data.value;
+        savedComment = data.comment || "";
+        paint();
+        showToast("Оценка сохранена", "ok");
+      } finally {
+        ratingInFlight -= 1;
+      }
     }
 
     like.addEventListener("click", () => choose("like"));
     dislike.addEventListener("click", () => choose("dislike"));
+    commentBtn.addEventListener("click", () => {
+      // Окно открывается с сохранённым комментарием: даже после сбоя
+      // «Отправить» или «Отменить» во время полёта запроса поле не
+      // показывает устаревший текст.
+      textarea.value = savedComment;
+      commentOpen = true;
+      paint();
+      textarea.focus();
+    });
     submit.addEventListener("click", async () => {
+      // Пока запрос оценки в полёте, отправка не отправляет устаревший
+      // `current` — иначе только что поставленная оценка тихо теряется.
+      if (ratingInFlight > 0) {
+        showToast("Оценка ещё сохраняется — повторите отправку комментария");
+        return;
+      }
+      const req = ++lastReq;
       const data = await send(current, textarea.value);
-      if (data) showToast("Комментарий сохранён", "ok");
+      if (!data || req !== lastReq) return;
+      savedComment = data.comment || "";
+      showToast("Комментарий сохранён", "ok");
+    });
+    cancel.addEventListener("click", () => {
+      textarea.value = savedComment;
+      commentOpen = false;
+      paint();
     });
 
     paint();
@@ -609,7 +743,7 @@
     if (message.content_md) {
       state.rawByMessage.set(String(message.id), message.content_md);
       addCopyButton(bubble, String(message.id), message.content_md);
-      enhanceCitations(content, message.id);
+      enhanceCitations(content, message.id, message.sources || []);
     }
     renderSources(wrap, message.id, message.sources || []);
     renderRating(wrap, message);
@@ -776,7 +910,7 @@
     const raw = cleanCopyText(assistant.rawText || assistant.content.textContent || "");
     state.rawByMessage.set(String(data.message_id), raw);
     if (raw) addCopyButton(assistant.bubble, String(data.message_id), raw);
-    enhanceCitations(assistant.content, data.message_id);
+    enhanceCitations(assistant.content, data.message_id, state.currentSources);
     renderSources(assistant.wrap, data.message_id, state.currentSources);
     renderRating(assistant.wrap, {
       id: data.message_id,
@@ -1020,6 +1154,11 @@
       },
       { passive: true },
     );
+
+    // Тултип маркера-точки позиционируется фиксированно: при скролле и
+    // ресайзе его позиция устаревает — скрываем.
+    window.addEventListener("scroll", hideCitationTooltip, { passive: true });
+    window.addEventListener("resize", hideCitationTooltip, { passive: true });
 
     els.messages.addEventListener("click", (event) => {
       const example = event.target.closest(".example");

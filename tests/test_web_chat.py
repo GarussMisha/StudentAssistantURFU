@@ -101,3 +101,27 @@ def test_static_assets_are_served():
     assert theme.status_code == 200
     assert "javascript" in theme.headers["content-type"]
     assert "localStorage" in theme.text
+
+
+def test_chat_js_has_rating_and_lazy_history_handlers():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    script = (root / "app" / "web" / "static" / "chat.js").read_text(encoding="utf-8")
+
+    assert "Лайк" in script
+    assert "Дизлайк" in script
+    assert "rating-icon" in script
+    assert "<svg" in script
+    assert "/rating" in script
+    # Снятие оценки повторным нажатием, кнопки «Отправить»/«Отменить» и
+    # кнопка «Комментарий», открывающая окно комментария.
+    assert "Оценка снята" in script
+    assert "Отменить" in script
+    assert "rating-comment-actions" in script
+    assert "rating-comment-button" in script
+    assert "loadOlder" in script
+    assert "before_seq" in script
+    assert "Загрузить ещё" in script
+    assert "csrf-token" in script
+    assert "/auth?next=" in script
