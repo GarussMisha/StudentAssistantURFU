@@ -1,7 +1,9 @@
 """Клиент эмбеддингов: OpenAI-совместимый `/embeddings` через httpx.
 
-Батчи по 32, до трёх повторов (четыре попытки) с задержками 1/2/4 с на 429 и
-5xx, таймаут из `EMBEDDING_TIMEOUT_SECONDS` (04 FR-8).
+Батчи по 32, до трёх повторов (четыре попытки) с задержками 1/2/4 с на 429,
+5xx и сетевые сбои (таймаут, обрыв соединения); нестандартный ответ
+провайдера (не-JSON, отсутствующий `embedding`) — сразу `EmbeddingError`.
+Таймаут из `EMBEDDING_TIMEOUT_SECONDS` (04 FR-8).
 
 Решение об отказе от `langchain_openai.OpenAIEmbeddings` (design D8):
 установленный `openai` 3.x ходит через собственный `httpx2`, который не
@@ -69,6 +71,23 @@ class EmbeddingClient:
                     json={"model": self.model, "input": list(batch)},
                     headers=self._headers(),
                 )
+            except httpx.TransportError as exc:
+                # Сетевой сбой (таймаут, reset, обрыв) — ретрай с тем же backoff.
+                if attempt >= len(RETRY_DELAYS):
+                    raise EmbeddingError(
+                        f"не удалось получить эмбеддинги (батч {batch_number}): "
+                        f"сетевой сбой {type(exc).__name__}"
+                    ) from exc
+                delay = RETRY_DELAYS[attempt]
+                logger.warning(
+                    "embedding_retry",
+                    batch=batch_number,
+                    attempt=attempt + 1,
+                    error=type(exc).__name__,
+                    delay_seconds=delay,
+                )
+                await _sleep(delay)
+                continue
             except httpx.HTTPError as exc:
                 raise EmbeddingError(
                     f"не удалось получить эмбеддинги (батч {batch_number}): {type(exc).__name__}"
@@ -76,13 +95,21 @@ class EmbeddingClient:
 
             status = response.status_code
             if status < 400:
-                data = response.json().get("data") or []
-                if len(data) != len(batch):
+                try:
+                    data = response.json().get("data") or []
+                    if len(data) != len(batch):
+                        raise EmbeddingError(
+                            f"провайдер вернул {len(data)} векторов вместо {len(batch)}"
+                        )
+                    ordered = sorted(data, key=lambda item: item.get("index", 0))
+                    return [list(item["embedding"]) for item in ordered]
+                except EmbeddingError:
+                    raise
+                except (ValueError, KeyError, TypeError, AttributeError) as exc:
                     raise EmbeddingError(
-                        f"провайдер вернул {len(data)} векторов вместо {len(batch)}"
-                    )
-                ordered = sorted(data, key=lambda item: item.get("index", 0))
-                return [list(item["embedding"]) for item in ordered]
+                        f"нестандартный ответ провайдера (батч {batch_number}): "
+                        f"{type(exc).__name__}"
+                    ) from exc
 
             last_error = EmbeddingError(f"HTTP {status}")
             if status not in RETRYABLE_STATUSES or attempt >= len(RETRY_DELAYS):

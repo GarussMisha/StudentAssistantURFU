@@ -6,7 +6,8 @@ dense-кандидаты ограничены `RETRIEVAL_DENSE_CANDIDATES` и а
 выдачи сливаются взаимным ранговым слиянием, итог — `RETRIEVAL_TOP_K`.
 
 Порог остаётся dense-семантикой: кандидат ниже порога в контекст не попадает,
-поэтому честный отказ на нерелевантные вопросы не меняется.
+поэтому честный отказ на нерелевантные вопросы не меняется. Сбой эмбеддингов
+вопроса или индекса — единый `RetrievalError` (review-action-plan, п. 10).
 """
 
 from dataclasses import dataclass, replace
@@ -17,6 +18,7 @@ import structlog
 from qdrant_client.http import models as qmodels
 
 from app.core.config import Settings, get_settings
+from app.rag.embeddings import EmbeddingError
 from app.rag.qdrant import QdrantIndex
 from app.rag.sparse import FastEmbedSparseEmbedder, SparseEmbedder
 
@@ -110,7 +112,10 @@ class RetrievalService:
     async def search(self, question: str) -> list[RetrievedChunk]:
         """Вернуть до `RETRIEVAL_TOP_K` фрагментов, прошедших dense-порог."""
         started = perf_counter()
-        vector = await self.embedder.embed_query(question)
+        try:
+            vector = await self.embedder.embed_query(question)
+        except EmbeddingError as exc:
+            raise RetrievalError("эмбеддинги недоступны") from exc
         try:
             points = await self.index.search(
                 vector,

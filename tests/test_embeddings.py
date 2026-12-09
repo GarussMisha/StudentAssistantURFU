@@ -55,6 +55,54 @@ async def test_four_5xx_responses_fail_document():
 
 
 @respx.mock
+async def test_transport_error_is_retried_then_success():
+    """Сетевой сбой (reset) ретраится тем же backoff и не валяет сразу (п. 10)."""
+    route = respx.post(URL).mock(side_effect=[httpx.ConnectError("reset"), _ok(2)])
+
+    vectors = await EmbeddingClient().embed_documents(["a", "b"])
+
+    assert vectors == [[0.1, 0.2, 0.3], [0.1, 0.2, 0.3]]
+    assert route.call_count == 2
+
+
+@respx.mock
+async def test_timeouts_are_retried_and_exhaust_attempts():
+    """Таймауты ретраятся; после четырёх попыток — EmbeddingError."""
+    route = respx.post(URL).mock(
+        side_effect=[httpx.ReadTimeout("timeout") for _ in range(4)]
+    )
+
+    with pytest.raises(EmbeddingError):
+        await EmbeddingClient().embed_documents(["a"])
+
+    assert route.call_count == 4
+
+
+@respx.mock
+async def test_malformed_json_raises_embedding_error():
+    """Не-JSON на 200 — EmbeddingError сразу, без ретраев (п. 10)."""
+    route = respx.post(URL).mock(return_value=httpx.Response(200, text="не json"))
+
+    with pytest.raises(EmbeddingError):
+        await EmbeddingClient().embed_documents(["a"])
+
+    assert route.call_count == 1
+
+
+@respx.mock
+async def test_missing_embedding_key_raises_embedding_error():
+    """Элемент data без `embedding` — EmbeddingError, а не KeyError наружу."""
+    route = respx.post(URL).mock(
+        return_value=httpx.Response(200, json={"data": [{"object": "embedding", "index": 0}]})
+    )
+
+    with pytest.raises(EmbeddingError):
+        await EmbeddingClient().embed_documents(["a"])
+
+    assert route.call_count == 1
+
+
+@respx.mock
 async def test_three_5xx_then_success():
     responses = [httpx.Response(503, json={"error": "boom"}) for _ in range(3)]
     route = respx.post(URL).mock(side_effect=[*responses, _ok(1)])

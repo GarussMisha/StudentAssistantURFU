@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 from app.core.config import get_settings
+from app.rag.embeddings import EmbeddingError
 from app.rag.qdrant import DENSE_VECTOR, QdrantIndex
 from app.rag.retrieval import RetrievalError, RetrievalService
 from qdrant_client.http import models as qmodels
@@ -216,6 +217,14 @@ async def test_logs_counts_without_question(caplog):
 
 async def test_index_error_becomes_retrieval_error():
     service = _service(FakeIndex(error=RuntimeError("qdrant down")))
+
+    with pytest.raises(RetrievalError):
+        await service.search("вопрос")
+
+
+async def test_embedding_error_becomes_retrieval_error():
+    """Сбой эмбеддингов вопроса — единый RetrievalError из search() (п. 10)."""
+    service = _service(FakeIndex(), embedder=FakeEmbedder(error=EmbeddingError("нет эмбеддингов")))
 
     with pytest.raises(RetrievalError):
         await service.search("вопрос")
