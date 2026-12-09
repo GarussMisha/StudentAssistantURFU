@@ -75,10 +75,10 @@
 
 ### Производительность
 
-- [ ] **11. Ресурсы создаются на каждое сообщение** — `app/services/rag_answer.py:18–32`, `app/rag/qdrant.py:69–73`
+- [x] **11. Ресурсы создаются на каждое сообщение** — `app/services/rag_answer.py:18–32`, `app/rag/qdrant.py:69–73`
   Проблема: каждый запрос создаёт `RetrievalService` с новым FastEmbedSparseEmbedder (загрузка весов + ORT-сессия), новые httpx/Qdrant клиенты; плюс лишний round-trip `collection_exists` на каждый поиск.
   Рекомендация: процессные синглтоны (по образцу `get_scheduler()`), переиспользование клиентов до shutdown, кэш существования коллекции с коротким TTL.
-  Сделано: —
+  Сделано: `app/services/rag_answer.py` — ленивый синглтон `get_rag_service()` (модуль-глобал по образцу `_scheduler` в `streams.py`) с общим `FastEmbedSparseEmbedder` (веса BM25 грузятся один раз на процесс); `shutdown_rag_service()` закрывает httpx/Qdrant-клиенты и сбрасывает синглтон; `build_rag_service()` оставлен контеккт-manager'ом со свежими ресурсами для CLI/eval (`scripts/ask.py`, `eval/run.py` не тронуты). `app/api/ask.py` и `app/api/messages.py` перешли на `get_rag_service()`; `lifespan` в `app/main.py` вызывает `shutdown_rag_service()` при остановке. `app/rag/qdrant.py` — кэш существования коллекции с TTL 30 с (`COLLECTION_EXISTS_CACHE_TTL`) только на search-пути (`search`/`search_sparse`); ingest-пути зовут `collection_exists` напрямую; `ensure_collection`/`recreate_collection` инвалидируют кэш. `app/rag/sparse.py` — `_model_instance()` под `threading.Lock` с двойной проверкой (общий экземпляр может грузиться из нескольких воркер-потоков). Тесты: `tests/test_rag_answer.py` (синглтон, shutdown, свежие ресурсы CLI) и unit-тесты кэша в `tests/test_qdrant.py` ( TTL hit/expiry/invalidation). Осознанный компромисс: окно устаревания кэша до 30 с после пересоздания коллекции ingest-ом (поиск в окне может дать 503 вместо ungrounded — админ-операция редкая, окно ограничено TTL).
 
 - [x] **12. tiktoken: неудача не кэшируется + O(n²)-пересчёт в циклах усечения** — `app/rag/budget.py:24–37,62–91`
   Проблема: `lru_cache` не кэширует исключения — при недоступной кодировке каждый вызов пытается скачать её заново; `fit_context` перекодирует весь промпт на каждой итерации while.
