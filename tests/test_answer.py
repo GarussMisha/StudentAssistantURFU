@@ -233,6 +233,30 @@ async def test_refusal_template_is_no_answer():
     assert result.status == "no_answer"
 
 
+async def test_grounded_answer_with_caveat_is_not_replaced():
+    """Оговорка с валидной цитатой — частичный ответ, а не отказ (п. 9)."""
+    service, _, _ = _service(
+        [_chunk(1)],
+        "В базе знаний нет отдельного ГОСТ по этому вопросу; согласно [1] требования "
+        "изложены в разделе 2.",
+    )
+
+    result = await service.ask("вопрос")
+
+    assert result.status == "grounded"
+    assert "согласно [1]" in result.content_md
+    assert [source.chunk_id for source in result.sources] == ["id-1"]
+
+
+async def test_refusal_with_invalid_marker_is_no_answer():
+    """Отказ с невалидным маркером не grounded — шаблон отказа работает."""
+    service, _, _ = _service([_chunk(1)], "Не могу ответить на этот вопрос [9].")
+
+    result = await service.ask("вопрос")
+
+    assert result.status == "no_answer"
+
+
 async def test_existing_warning_is_not_duplicated():
     service, _, _ = _service([], f"{UNGROUNDED_WARNING}\n\nТекст ответа из общих знаний.")
 

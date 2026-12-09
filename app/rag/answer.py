@@ -125,7 +125,7 @@ def finalize_result(
         grounded = bool(sources)
 
     body = _strip_warning(text)
-    if _is_no_answer(body):
+    if _is_no_answer(body, grounded=grounded):
         return RagResult(
             status="no_answer",
             content_md=NO_ANSWER_MESSAGE,
@@ -142,13 +142,20 @@ def finalize_result(
     )
 
 
-def _is_no_answer(body: str) -> bool:
-    """Пустой, слишком короткий, сентинел или шаблон отказа."""
+def _is_no_answer(body: str, *, grounded: bool) -> bool:
+    """Пустой, слишком короткий, сентинел или шаблон отказа.
+
+    Шаблоны отказа проверяются только когда ответ не цитирует валидные
+    фрагменты: оговорка вида «нет отдельного ГОСТ по X; согласно [3] …» —
+    частичный ответ по базе, а не отказ (review-action-plan, п. 9).
+    """
     normalized = body.strip().lower()
     if len(normalized) < MIN_ANSWER_LENGTH:
         return True
     if SENTINEL.lower() in normalized:
         return True
+    if grounded:
+        return False
     return any(template in normalized for template in REFUSAL_TEMPLATES)
 
 
