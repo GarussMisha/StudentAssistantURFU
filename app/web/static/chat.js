@@ -30,9 +30,9 @@
     messages: $("#messages"),
     startScreen: $("#start-screen"),
     composer: $("#composer"),
+    field: $(".composer-field"),
     question: $("#question"),
     send: $("#send-button"),
-    stop: $("#stop-button"),
     limit: $("#limit-notice"),
     limitNewChat: $("#limit-new-chat"),
     heading: $("#chat-heading-title"),
@@ -63,8 +63,9 @@
 
   function setBusy(busy) {
     state.busy = busy;
-    els.send.disabled = busy || state.limitReached;
-    els.stop.hidden = !busy;
+    // Во время генерации кнопка не блокируется: она превращается в кнопку остановки.
+    els.send.disabled = state.limitReached;
+    els.send.setAttribute("aria-label", busy ? "Остановить генерацию" : "Отправить вопрос");
     els.composer.classList.toggle("generating", busy);
   }
 
@@ -77,12 +78,20 @@
   function resetLimit() {
     state.limitReached = false;
     els.limit.hidden = true;
-    els.send.disabled = state.busy;
+    els.send.disabled = false;
   }
+
+  // Высота поля одной строки: запоминается при первом autosize, дальше по
+  // ней определяем многострочность (кнопка отправки привязывается к низу поля).
+  let singleLineHeight = 0;
 
   function autosize() {
     els.question.style.height = "auto";
     els.question.style.height = `${Math.min(els.question.scrollHeight, 200)}px`;
+    if (!singleLineHeight) {
+      singleLineHeight = els.question.scrollHeight;
+    }
+    els.field.classList.toggle("multiline", els.question.scrollHeight > singleLineHeight + 2);
   }
 
   function closeDrawer() {
@@ -429,6 +438,11 @@
     wrap.append(box);
   }
 
+  const THUMB_UP_ICON =
+    '<svg class="rating-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/></svg>';
+  const THUMB_DOWN_ICON =
+    '<svg class="rating-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h2.67A2.31 2.31 0 0 1 22 4v7a2.31 2.31 0 0 1-2.33 2H17"/></svg>';
+
   function renderRating(wrap, message) {
     if (!message || message.role !== "assistant" || message.status === "no_reply") {
       return;
@@ -441,11 +455,13 @@
     const like = document.createElement("button");
     like.type = "button";
     like.className = "rating-button";
-    like.textContent = "Лайк";
+    like.setAttribute("aria-label", "Лайк");
+    like.innerHTML = THUMB_UP_ICON;
     const dislike = document.createElement("button");
     dislike.type = "button";
     dislike.className = "rating-button";
-    dislike.textContent = "Дизлайк";
+    dislike.setAttribute("aria-label", "Дизлайк");
+    dislike.innerHTML = THUMB_DOWN_ICON;
     const panel = document.createElement("div");
     panel.className = "rating-comment";
     const textarea = document.createElement("textarea");
@@ -932,7 +948,10 @@
   function bindEvents() {
     els.newChat.addEventListener("click", newChat);
     els.composer.addEventListener("submit", submit);
-    els.stop.addEventListener("click", stopGeneration);
+    els.send.addEventListener("click", () => {
+      if (state.busy) stopGeneration();
+      else els.composer.requestSubmit();
+    });
     els.question.addEventListener("input", autosize);
     els.question.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
@@ -984,6 +1003,9 @@
   function init() {
     restoreCollapse();
     bindEvents();
+    // Бенчлайн высоты одной строки: поле на загрузке пусто, замеряем сразу,
+    // до восстановления отложенного вопроса и любых других autosize().
+    autosize();
     loadChats();
     try {
       const pending = sessionStorage.getItem("pendingToast");

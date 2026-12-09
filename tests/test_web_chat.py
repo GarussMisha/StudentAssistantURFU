@@ -61,6 +61,11 @@ def test_chat_page_renders_shell(monkeypatch):
     assert '<meta name="csrf-token" content="csrf">' in response.text
     assert 'href="/profile"' in response.text
     assert "student@urfu.ru" in response.text
+    assert 'class="composer-field"' in response.text
+    assert 'id="send-button"' in response.text
+    assert 'id="stop-button"' not in response.text
+    assert "send-icon-arrow" in response.text
+    assert "send-icon-stop" in response.text
 
 
 def test_empty_kb_shows_banner(monkeypatch):
@@ -83,6 +88,7 @@ def test_static_assets_are_served():
 
     assert css.status_code == 200
     assert css.headers["content-type"].startswith("text/css")
+    assert ".sidebar.collapsed .theme-toggle" in css.text
     assert js.status_code == 200
     assert "javascript" in js.headers["content-type"]
     assert "postMessage" in js.text

@@ -229,6 +229,8 @@ def test_chat_js_has_rating_and_lazy_history_handlers():
 
     assert "Лайк" in script
     assert "Дизлайк" in script
+    assert "rating-icon" in script
+    assert "<svg" in script
     assert "/rating" in script
     assert "loadOlder" in script
     assert "before_seq" in script
