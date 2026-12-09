@@ -103,6 +103,30 @@ async def test_missing_embedding_key_raises_embedding_error():
 
 
 @respx.mock
+async def test_invalid_url_raises_embedding_error_without_retry():
+    """Битый URL (InvalidURL — не подкласс HTTPError) — EmbeddingError сразу (п. 10)."""
+    route = respx.post(URL).mock(side_effect=httpx.InvalidURL("broken"))
+
+    with pytest.raises(EmbeddingError):
+        await EmbeddingClient().embed_documents(["a"])
+
+    assert route.call_count == 1
+
+
+@respx.mock
+async def test_non_numeric_vector_raises_embedding_error():
+    """Вектор-строка вместо списка чисел — EmbeddingError, а не «вектор» из символов."""
+    route = respx.post(URL).mock(
+        return_value=httpx.Response(200, json={"data": [{"index": 0, "embedding": "abc"}]})
+    )
+
+    with pytest.raises(EmbeddingError):
+        await EmbeddingClient().embed_documents(["a"])
+
+    assert route.call_count == 1
+
+
+@respx.mock
 async def test_three_5xx_then_success():
     responses = [httpx.Response(503, json={"error": "boom"}) for _ in range(3)]
     route = respx.post(URL).mock(side_effect=[*responses, _ok(1)])

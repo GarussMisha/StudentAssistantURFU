@@ -2,7 +2,8 @@
 
 Батчи по 32, до трёх повторов (четыре попытки) с задержками 1/2/4 с на 429,
 5xx и сетевые сбои (таймаут, обрыв соединения); нестандартный ответ
-провайдера (не-JSON, отсутствующий `embedding`) — сразу `EmbeddingError`.
+провайдера (не-JSON, отсутствующий или нечисловой `embedding`) и битый URL
+(`httpx.InvalidURL`) — сразу `EmbeddingError` без ретраев.
 Таймаут из `EMBEDDING_TIMEOUT_SECONDS` (04 FR-8).
 
 Решение об отказе от `langchain_openai.OpenAIEmbeddings` (design D8):
@@ -71,6 +72,13 @@ class EmbeddingClient:
                     json={"model": self.model, "input": list(batch)},
                     headers=self._headers(),
                 )
+            except httpx.InvalidURL as exc:
+                # Битый URL (ошибка конфигурации EMBEDDING_BASE_URL) — не подкласс
+                # HTTPError; ретрай бессмысленен, сразу EmbeddingError.
+                raise EmbeddingError(
+                    f"не удалось получить эмбеддинги (батч {batch_number}): "
+                    f"некорректный URL {type(exc).__name__}"
+                ) from exc
             except httpx.TransportError as exc:
                 # Сетевой сбой (таймаут, reset, обрыв) — ретрай с тем же backoff.
                 if attempt >= len(RETRY_DELAYS):
@@ -102,7 +110,18 @@ class EmbeddingClient:
                             f"провайдер вернул {len(data)} векторов вместо {len(batch)}"
                         )
                     ordered = sorted(data, key=lambda item: item.get("index", 0))
-                    return [list(item["embedding"]) for item in ordered]
+                    vectors: list[list[float]] = []
+                    for item in ordered:
+                        raw = item["embedding"]
+                        if not isinstance(raw, (list, tuple)) or not all(
+                            isinstance(value, (int, float)) and not isinstance(value, bool)
+                            for value in raw
+                        ):
+                            raise EmbeddingError(
+                                f"провайдер вернул нестандартный вектор (батч {batch_number})"
+                            )
+                        vectors.append(list(raw))
+                    return vectors
                 except EmbeddingError:
                     raise
                 except (ValueError, KeyError, TypeError, AttributeError) as exc:
