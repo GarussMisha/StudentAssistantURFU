@@ -25,3 +25,6 @@ package-lock.json
 .coverage
 .coverage.*
 htmlcov/
+
+# Справочный обзор ГОСТов для ИТ-проектов — временно вне git (решение о версионировании отложено)
+docs/gost-standards-it.md
