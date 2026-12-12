@@ -32,11 +32,12 @@
   `refine-rating-comment`) реализованы, приняты и заархивированы, их дельты
   слиты в `openspec/specs/`.
 - Полный eval принят (прогон `2026-12-07_1529`, `eval/report.md`): grounded
-  19/20, ungrounded 20/20, цитаты 100 %, сбоев 0, multi-turn 5/5.
+  19/20, ungrounded 20/20, цитаты 100 %, сбоев 0, multi-turn 5/5; прогон — на
+  прежней генерационной модели, на текущем Basalt `qwen4` переоценка не проводилась.
 - Корпус: 19 документов, 18501 чанк, `corpus_content_hash = 70be6838bfe3…`,
   `--verify` без расхождений; целевые 20–40 документов (PR-09) пока не набраны.
 - Стенд развёрнут локально (`http://localhost:8000`, версия в `/health`);
-  генерация в текущем `.env` — локальный Strata, эмбеддинги — LM Studio.
+  генерация в текущем `.env` — локальный Basalt (`qwen4`), эмбеддинги — LM Studio.
 - Новое начинать через `openspec new change`.
 
 ## Технологический стек
@@ -46,7 +47,7 @@
 | Backend | Python 3.14 (строго `>=3.14,<3.15`), FastAPI, uvicorn |
 | БД | PostgreSQL — источник истины (SQLAlchemy async + Alembic) |
 | Векторы | Qdrant (производный индекс; текст чанка дублируется в payload) |
-| LLM / эмбеддинги | OpenAI-совместимый протокол: генерация — LangChain, эмбеддинги — прямой `httpx` к `/embeddings`; в текущем `.env` генерация — локальный сервер Strata (`qwen4-35b-a3b-gsq-rco-iq3_xxs`), эмбеддинги — LM Studio (настройка через `.env`, без правки кода) |
+| LLM / эмбеддинги | OpenAI-совместимый протокол: генерация — LangChain, эмбеддинги — прямой `httpx` к `/embeddings`; в текущем `.env` генерация — локальный сервер Basalt (`qwen4`), эмбеддинги — LM Studio (настройка через `.env`, без правки кода) |
 | Сбор документации | markitdown + pymupdf4llm (PDF/DOCX → канонический Markdown) |
 | Веб | Jinja2 + лёгкий JS (fetch + SSE), серверный рендеринг, **без SPA и сборки фронтенда** |
 | Безопасность | Argon2id, HttpOnly-cookie, CSRF, rate-limit |
