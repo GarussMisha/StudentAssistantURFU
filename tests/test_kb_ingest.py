@@ -9,9 +9,10 @@ import yaml
 from app.db.base import Base
 from app.db.models import KbChunk, KbDocument
 from app.db.session import normalize_database_url
+from app.rag.manifest import Manifest, ManifestDocument
 from app.rag.qdrant import DENSE_VECTOR, SPARSE_VECTOR, QdrantIndex
 from app.rag.sparse import SparseEmbeddingError
-from app.services.kb_ingest import KbIngestService, resolve_title
+from app.services.kb_ingest import KbIngestService, resolve_title, warnings_for_extra_files
 from qdrant_client.http import models as qmodels
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -158,6 +159,30 @@ def test_resolve_title_truncates_to_300():
     long_title = "я" * 400
 
     assert len(resolve_title(long_title, "текст", "file.pdf")) == 300
+
+
+def test_warnings_skip_dotfile_placeholder(tmp_path, caplog):
+    import logging
+
+    manifest = Manifest(
+        version=1,
+        documents=[ManifestDocument(file="01_gost.pdf", material_type="gost")],
+    )
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    (raw / ".gitkeep").write_text("", encoding="utf-8")
+    (raw / "extra.pdf").write_text("x", encoding="utf-8")
+
+    with caplog.at_level(logging.INFO):
+        warnings_for_extra_files(manifest, raw)
+
+    messages = [record.getMessage() for record in caplog.records]
+    # плейсхолдер .gitkeep лишним не считается и в лог не попадает
+    assert not any(".gitkeep" in message for message in messages)
+    # настоящий лишний файл по-прежнему логируется
+    assert any(
+        "raw_file_not_in_manifest" in message and "extra.pdf" in message for message in messages
+    )
 
 
 @requires_services

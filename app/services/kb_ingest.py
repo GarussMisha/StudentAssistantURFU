@@ -688,12 +688,16 @@ class KbIngestService:
 
 
 def warnings_for_extra_files(manifest: Manifest, raw_dir: Path) -> None:
-    """Файлы `raw/`, которых нет в манифесте, только логируются."""
+    """Файлы `raw/`, которых нет в манифесте, только логируются.
+
+    Dot-файлы (плейсхолдеры каталогов, например `.gitkeep`) лишними не
+    считаются и в лог не попадают.
+    """
     known = {file_name for _key, file_name, _material, _doc_title in iter_documents(manifest)}
     if not raw_dir.is_dir():
         return
     for path in raw_dir.iterdir():
-        if path.is_file() and path.name not in known:
+        if path.is_file() and not path.name.startswith(".") and path.name not in known:
             logger.warning("raw_file_not_in_manifest", file=path.name)
 
 
