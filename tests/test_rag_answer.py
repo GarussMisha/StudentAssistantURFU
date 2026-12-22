@@ -31,7 +31,10 @@ class _FakeLLM:
     от LLM_API_KEY в окружении (чистый CI без .env)."""
 
     def __init__(self, settings=None, model=None):
-        pass
+        self.closed = False
+
+    async def aclose(self):
+        self.closed = True
 
 
 @pytest.fixture(autouse=True)
@@ -59,11 +62,13 @@ async def test_shutdown_closes_resources_and_resets(fake_resources):
     service = rag_answer.get_rag_service()
     embedder = service.retrieval.embedder
     index = service.retrieval.index
+    llm = service.llm
 
     await rag_answer.shutdown_rag_service()
 
     assert embedder.closed
     assert index.closed
+    assert llm.closed
     assert rag_answer.get_rag_service() is not service
 
 
@@ -71,9 +76,11 @@ async def test_build_rag_service_closes_fresh_resources(fake_resources):
     async with rag_answer.build_rag_service() as service:
         embedder = service.retrieval.embedder
         index = service.retrieval.index
+        llm = service.llm
 
     assert embedder.closed
     assert index.closed
+    assert llm.closed
 
 
 async def test_build_rag_service_does_not_touch_singleton(fake_resources):

@@ -118,11 +118,12 @@ class LLMScheduler:
 
 @dataclass
 class StreamHandle:
-    """Активная генерация в чате: флаг остановки и накопленный текст."""
+    """Активная генерация в чате: флаг остановки, накопленные текст и размышления."""
 
     chat_id: int
     message_id: int | None = None
     partial_text: str = ""
+    partial_reasoning: str = ""
     stop_event: asyncio.Event = field(default_factory=asyncio.Event)
     finished: bool = False
 

@@ -247,6 +247,7 @@ class ConversationService:
         status: str,
         sources: Sequence[dict] | None = None,
         meta: dict | None = None,
+        reasoning_md: str | None = None,
     ) -> Message:
         """Заменить плейсхолдер финальным статусом; повторный вызов безопасен.
 
@@ -266,6 +267,7 @@ class ConversationService:
         if message.status not in {"no_reply", "stopped"}:
             return message
         message.content_md = content_md or None
+        message.reasoning_md = reasoning_md or None
         message.status = status
         message.sources = list(sources or [])
         message.meta = dict(meta or {})

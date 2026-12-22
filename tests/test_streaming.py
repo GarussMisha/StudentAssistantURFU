@@ -5,9 +5,9 @@ from dataclasses import asdict
 
 import pytest
 from app.core.config import get_settings
-from app.rag.answer import RagCompleted, RagDelta, RagService
+from app.rag.answer import RagCompleted, RagDelta, RagReasoningDelta, RagService
 from app.rag.history import ChatMessage
-from app.rag.llm import LLMError
+from app.rag.llm import LLMError, LLMPiece
 from app.rag.prompts import SENTINEL, UNGROUNDED_WARNING
 from app.rag.retrieval import RetrievedChunk
 
@@ -45,14 +45,14 @@ class FakeStreamLLM:
         parts = response if isinstance(response, list) else [response]
         for part in parts:
             await asyncio.sleep(0)
-            yield part
+            yield part if isinstance(part, LLMPiece) else LLMPiece(text=part)
 
 
 class SlowStreamLLM(FakeStreamLLM):
     async def stream(self, *, system, user, temperature=None):
         self.calls.append({"system": system, "user": user, "temperature": temperature})
         await asyncio.sleep(10)
-        yield "поздно"
+        yield LLMPiece(text="поздно")
 
 
 class StoppingStreamLLM(FakeStreamLLM):
@@ -62,9 +62,9 @@ class StoppingStreamLLM(FakeStreamLLM):
 
     async def stream(self, *, system, user, temperature=None):
         self.calls.append({"system": system, "user": user, "temperature": temperature})
-        yield "Первый "
+        yield LLMPiece(text="Первый ")
         self.stop_event.set()
-        yield "Второй"
+        yield LLMPiece(text="Второй")
 
 
 def _chunk(index: int = 1) -> RetrievedChunk:
@@ -256,3 +256,71 @@ async def test_stream_result_matches_non_stream_result():
     ]
     assert completed.meta.attempts == full.meta.attempts
     assert completed.meta.tokens_in == full.meta.tokens_in
+
+
+async def test_reasoning_deltas_precede_text_deltas():
+    service = _service(
+        [
+            [
+                LLMPiece(reasoning="Сначала думаю."),
+                LLMPiece(text="Ответ по фрагменту [1].", reasoning=" и уточняю."),
+                LLMPiece(text="\nИСТОЧНИКИ: 1"),
+            ]
+        ],
+        [[_chunk()]],
+    )
+
+    events = await _collect(service, "Что такое проект?")
+
+    reasoning = [event.text for event in events if isinstance(event, RagReasoningDelta)]
+    deltas = [event.text for event in events if isinstance(event, RagDelta)]
+    assert reasoning == ["Сначала думаю.", " и уточняю."]
+    assert "".join(deltas) == "Ответ по фрагменту [1].\nИСТОЧНИКИ: 1"
+    completed = events[-1]
+    assert completed.status == "grounded"
+    assert completed.content_md == "Ответ по фрагменту [1]."
+
+
+async def test_ungrounded_reasoning_is_forwarded():
+    service = _service(
+        [
+            [
+                LLMPiece(reasoning="Подумаю."),
+                LLMPiece(text="Короткий ответ из общих знаний."),
+            ]
+        ],
+        [[]],
+    )
+
+    events = await _collect(service, "Вопрос")
+
+    reasoning = [event.text for event in events if isinstance(event, RagReasoningDelta)]
+    deltas = [event.text for event in events if isinstance(event, RagDelta)]
+    assert reasoning == ["Подумаю."]
+    assert deltas[0].startswith(UNGROUNDED_WARNING)
+    assert events[-1].status == "ungrounded"
+
+
+async def test_stop_keeps_reasoning_events():
+    class StoppingReasoningLLM(FakeStreamLLM):
+        def __init__(self):
+            super().__init__([])
+            self.stop_event = asyncio.Event()
+
+        async def stream(self, *, system, user, temperature=None):
+            self.calls.append(
+                {"system": system, "user": user, "temperature": temperature}
+            )
+            yield LLMPiece(reasoning="Размышляю")
+            self.stop_event.set()
+            yield LLMPiece(text="Второй")
+
+    llm = StoppingReasoningLLM()
+    service = _service([], [[_chunk()]], llm=llm)
+
+    events = await _collect(service, "Вопрос", cancel=llm.stop_event.is_set)
+
+    reasoning = [event.text for event in events if isinstance(event, RagReasoningDelta)]
+    assert reasoning == ["Размышляю"]
+    assert events[-1].stopped is True
+    assert events[-1].status == "stopped"

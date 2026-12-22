@@ -1,8 +1,8 @@
 """`POST /api/messages`: создание пары сообщений и потоковый ответ SSE.
 
-Контракт — `openspec/specs/api-contracts`: `meta → delta* → sources → done|error`,
-heartbeat 15 с, одна активная генерация на чат и лимит очереди LLM. Ошибки до
-старта потока отдаются обычным JSON-конвертом.
+Контракт — `openspec/specs/api-contracts`: `meta → (reasoning|delta)* → sources →
+done|error`, heartbeat 15 с, одна активная генерация на чат и лимит очереди LLM.
+Ошибки до старта потока отдаются обычным JSON-конвертом.
 """
 
 import asyncio
@@ -23,7 +23,7 @@ from app.api.deps import get_current_user, require_csrf
 from app.api.errors import error_response
 from app.db.models import User
 from app.db.session import get_session, get_session_factory
-from app.rag.answer import RagCompleted, RagDelta
+from app.rag.answer import RagCompleted, RagDelta, RagReasoningDelta
 from app.rag.embeddings import EmbeddingError
 from app.rag.llm import LLMError
 from app.rag.retrieval import RetrievalError
@@ -254,6 +254,9 @@ async def create_message(
                     if isinstance(event, RagDelta):
                         handle.partial_text += event.text
                         await queue.put(sse_event("delta", {"text": event.text}))
+                    elif isinstance(event, RagReasoningDelta):
+                        handle.partial_reasoning += event.text
+                        await queue.put(sse_event("reasoning", {"text": event.text}))
                     elif isinstance(event, RagCompleted):
                         final = event
             except LLMError:
@@ -325,6 +328,7 @@ async def create_message(
                         status=final.status,
                         sources=[asdict(source) for source in final.sources],
                         meta=asdict(final.meta),
+                        reasoning_md=handle.partial_reasoning or None,
                     )
             except ChatNotFound:
                 # Чат удалён во время генерации — это не ошибка сохранения.

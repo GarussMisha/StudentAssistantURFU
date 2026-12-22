@@ -18,7 +18,7 @@ from app.core.config import Settings, get_settings
 from app.rag.budget import PreparedContext, count_tokens, fit_context
 from app.rag.citations import Source, extract_citations
 from app.rag.history import ChatMessage, prepare_history
-from app.rag.llm import LLMClient, LLMError
+from app.rag.llm import LLMClient, LLMError, LLMPiece
 from app.rag.prompts import (
     GROUNDED_SYSTEM_PROMPT,
     SENTINEL,
@@ -84,6 +84,13 @@ class RagDelta:
 
 
 @dataclass(frozen=True)
+class RagReasoningDelta:
+    """Фрагмент размышлений модели: отдельный блок, в ответ и контекст не входит."""
+
+    text: str
+
+
+@dataclass(frozen=True)
 class RagCompleted:
     """Итог потокового ответа; `stopped` означает остановку пользователем."""
 
@@ -94,7 +101,7 @@ class RagCompleted:
     stopped: bool = False
 
 
-RagStreamEvent = RagDelta | RagCompleted
+RagStreamEvent = RagDelta | RagReasoningDelta | RagCompleted
 
 
 @dataclass
@@ -436,10 +443,10 @@ class RagService:
         insufficient = not chunks
 
         if chunks:
-            async for delta in self._grounded_stream(
+            async for event in self._grounded_stream(
                 question, prepared_history, chunks, state, cancel
             ):
-                yield RagDelta(delta)
+                yield event
             prepared = state.prepared
             insufficient = state.sentinel_only
             if state.stopped:
@@ -489,10 +496,10 @@ class RagService:
             if merged:
                 chunks = merged
                 state = _StreamState()
-                async for delta in self._grounded_stream(
+                async for event in self._grounded_stream(
                     question, prepared_history, chunks, state, cancel
                 ):
-                    yield RagDelta(delta)
+                    yield event
                 prepared = state.prepared
                 insufficient = state.sentinel_only
                 if state.stopped:
@@ -514,10 +521,10 @@ class RagService:
 
         if insufficient:
             ungrounded_state = _StreamState()
-            async for delta in self._ungrounded_stream(
+            async for event in self._ungrounded_stream(
                 question, prepared_history, ungrounded_state, cancel
             ):
-                yield RagDelta(delta)
+                yield event
             prompt = build_ungrounded_user_prompt(question, prepared_history)
             tokens_in = count_tokens(f"{UNGROUNDED_SYSTEM_PROMPT}\n\n{prompt}")
             if ungrounded_state.stopped:
@@ -590,7 +597,7 @@ class RagService:
         *,
         system: str,
         user: str,
-    ) -> AsyncIterator[str]:
+    ) -> AsyncIterator[LLMPiece]:
         """Поток LLM с таймаутом первого токена."""
         stream = self.llm.stream(system=system, user=user)
         iterator = stream.__aiter__()
@@ -612,7 +619,7 @@ class RagService:
         chunks: Sequence[RetrievedChunk],
         state: _StreamState,
         cancel: Callable[[], bool] | None,
-    ) -> AsyncIterator[str]:
+    ) -> AsyncIterator[RagStreamEvent]:
         """Grounded-проход с буфером сентинела и отменой между фрагментами."""
         prepared = fit_context(
             system=GROUNDED_SYSTEM_PROMPT,
@@ -630,8 +637,10 @@ class RagService:
             if self._cancelled(cancel):
                 state.stopped = True
                 break
+            if piece.reasoning:
+                yield RagReasoningDelta(piece.reasoning)
             if sentinel_mode:
-                buffer += piece
+                buffer += piece.text
                 if SENTINEL.startswith(buffer):
                     continue
                 sentinel_mode = False
@@ -645,11 +654,11 @@ class RagService:
                     if not buffer:
                         continue
                 state.emitted += buffer
-                yield buffer
+                yield RagDelta(buffer)
                 buffer = ""
             else:
-                state.emitted += piece
-                yield piece
+                state.emitted += piece.text
+                yield RagDelta(piece.text)
 
         if not state.stopped and sentinel_mode and buffer.strip():
             state.sentinel_only = True
@@ -662,7 +671,7 @@ class RagService:
         history: Sequence[ChatMessage] | None,
         state: _StreamState,
         cancel: Callable[[], bool] | None,
-    ) -> AsyncIterator[str]:
+    ) -> AsyncIterator[RagStreamEvent]:
         """Ungrounded-проход: предупреждение гарантированно идёт первым."""
         user = build_ungrounded_user_prompt(question, history)
         buffer = ""
@@ -672,23 +681,25 @@ class RagService:
             if self._cancelled(cancel):
                 state.stopped = True
                 break
+            if piece.reasoning:
+                yield RagReasoningDelta(piece.reasoning)
             if not first_line_done:
-                buffer += piece
+                buffer += piece.text
                 if "\n" not in buffer:
                     continue
                 first, rest = buffer.split("\n", 1)
                 head = ensure_warning(first)
                 emit = f"{head}\n{rest}" if rest else head
                 state.emitted += emit
-                yield emit
+                yield RagDelta(emit)
                 buffer = ""
                 first_line_done = True
                 continue
-            state.emitted += piece
-            yield piece
+            state.emitted += piece.text
+            yield RagDelta(piece.text)
 
         if not state.stopped and not first_line_done:
             text = ensure_warning(buffer)
             state.emitted = text
             if text:
-                yield text
+                yield RagDelta(text)

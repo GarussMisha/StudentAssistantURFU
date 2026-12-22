@@ -332,12 +332,247 @@
     scrollToBottom();
   }
 
+  // ---------- Размышления модели ----------
+  // Свёрнутый блок над ответом; текст — обычный (textContent), HTML не интерпретируется.
+
+  function addReasoningBlock(parent) {
+    const details = document.createElement("details");
+    details.className = "reasoning";
+    details.hidden = true;
+    const summary = document.createElement("summary");
+    summary.textContent = "Размышление модели";
+    const body = document.createElement("div");
+    body.className = "reasoning-text";
+    details.append(summary, body);
+    parent.append(details);
+    return { root: details, body };
+  }
+
+  function appendReasoning(assistant, text) {
+    if (!assistant.reasoning || !text) return;
+    assistant.reasoning.root.hidden = false;
+    assistant.reasoning.body.textContent += text;
+    scrollToBottom();
+  }
+
+  // ---------- Live-Markdown: зеркалирует серверный app/web/markdown.py ----------
+  // Сначала экранирование всего текста, затем разметка: вывод модели недоверенный,
+  // XSS исключён по построению. После `done` серверный content_html заменяет live-рендер.
+
+  const LIVE_RENDER_MS = 120;
+  let liveRenderTimer = 0;
+  let liveRenderAssistant = null;
+
+  function escapeHtml(text) {
+    return String(text)
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#39;");
+  }
+
+  function safeLinkUrl(url) {
+    const trimmed = String(url).trim();
+    return /^(https?:\/\/|mailto:)/i.test(trimmed) ? trimmed : "#";
+  }
+
+  function inlineMarkdown(escaped) {
+    // Инлайн-код защищаем плейсхолдерами, чтобы разметка не срабатывала внутри него.
+    const codeSpans = [];
+    let text = escaped.replaceAll(/`([^`]+)`/g, (_match, code) => {
+      codeSpans.push(code);
+      return `\u0000${codeSpans.length - 1}\u0000`;
+    });
+    text = text
+      .replaceAll(
+        /\[([^\]]+)\]\(([^)\s]+)\)/g,
+        (_match, linkText, url) =>
+          `<a href="${escapeHtml(safeLinkUrl(url))}" rel="noopener noreferrer">${linkText}</a>`,
+      )
+      .replaceAll(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replaceAll(/__([^_]+)__/g, "<strong>$1</strong>")
+      .replaceAll(/\*([^*\n]+)\*/g, "<em>$1</em>")
+      .replaceAll(/~~([^~]+)~~/g, "<del>$1</del>");
+    return text.replaceAll(
+      /\u0000(\d+)\u0000/g,
+      (_match, index) => `<code>${codeSpans[Number(index)]}</code>`,
+    );
+  }
+
+  function isTableSeparator(line) {
+    if (!line.includes("|") || !line.includes("-")) return false;
+    const cells = splitTableRow(line);
+    return cells.length > 0 && cells.every((cell) => /^:?-+:?$/.test(cell));
+  }
+
+  function splitTableRow(line) {
+    let trimmed = line.trim();
+    if (trimmed.startsWith("|")) trimmed = trimmed.slice(1);
+    if (trimmed.endsWith("|")) trimmed = trimmed.slice(0, -1);
+    return trimmed.split("|").map((cell) => cell.trim());
+  }
+
+  function renderTable(rows) {
+    const [head, ...body] = rows;
+    const headHtml = head.map((cell) => `<th>${inlineMarkdown(escapeHtml(cell))}</th>`).join("");
+    const bodyHtml = body
+      .map(
+        (cells) =>
+          `<tr>${cells.map((cell) => `<td>${inlineMarkdown(escapeHtml(cell))}</td>`).join("")}</tr>`,
+      )
+      .join("");
+    return `<table><thead><tr>${headHtml}</tr></thead><tbody>${bodyHtml}</tbody></table>`;
+  }
+
+  function renderMarkdownLite(source) {
+    const lines = String(source).split("\n");
+    const out = [];
+    let listType = null;
+    let paragraph = [];
+
+    const flushParagraph = () => {
+      if (!paragraph.length) return;
+      out.push(
+        `<p>${paragraph.map((line) => inlineMarkdown(escapeHtml(line))).join("<br>")}</p>`,
+      );
+      paragraph = [];
+    };
+    const closeList = () => {
+      if (!listType) return;
+      out.push(`</${listType}>`);
+      listType = null;
+    };
+
+    let index = 0;
+    while (index < lines.length) {
+      const line = lines[index];
+
+      // Блок кода с fenced-ограждением.
+      if (/^\s*```/.test(line)) {
+        flushParagraph();
+        closeList();
+        const language = line.trim().replace(/^```/, "").trim();
+        const code = [];
+        index += 1;
+        while (index < lines.length && !/^\s*```/.test(lines[index])) {
+          code.push(lines[index]);
+          index += 1;
+        }
+        index += 1;
+        const attribute = language ? ` class="language-${escapeHtml(language)}"` : "";
+        out.push(`<pre><code${attribute}>${escapeHtml(code.join("\n"))}</code></pre>`);
+        continue;
+      }
+      if (!line.trim()) {
+        flushParagraph();
+        closeList();
+        index += 1;
+        continue;
+      }
+      const heading = line.match(/^(#{1,6})\s+(.*)$/);
+      if (heading) {
+        flushParagraph();
+        closeList();
+        const level = heading[1].length;
+        out.push(`<h${level}>${inlineMarkdown(escapeHtml(heading[2]))}</h${level}>`);
+        index += 1;
+        continue;
+      }
+      if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+        flushParagraph();
+        closeList();
+        out.push("<hr>");
+        index += 1;
+        continue;
+      }
+      // Таблица: строка с `|` и строка-разделитель под ней.
+      if (line.includes("|") && index + 1 < lines.length && isTableSeparator(lines[index + 1])) {
+        flushParagraph();
+        closeList();
+        const rows = [splitTableRow(line)];
+        index += 2;
+        while (index < lines.length && lines[index].trim() && lines[index].includes("|")) {
+          rows.push(splitTableRow(lines[index]));
+          index += 1;
+        }
+        out.push(renderTable(rows));
+        continue;
+      }
+      if (/^\s*>/.test(line)) {
+        flushParagraph();
+        closeList();
+        const quoted = [];
+        while (index < lines.length && /^\s*>/.test(lines[index])) {
+          quoted.push(lines[index].replace(/^\s*>\s?/, ""));
+          index += 1;
+        }
+        out.push(
+          `<blockquote><p>${quoted.map((item) => inlineMarkdown(escapeHtml(item))).join("<br>")}</p></blockquote>`,
+        );
+        continue;
+      }
+      const bullet = line.match(/^\s*[-*+]\s+(.*)$/);
+      if (bullet) {
+        flushParagraph();
+        if (listType !== "ul") {
+          closeList();
+          out.push("<ul>");
+          listType = "ul";
+        }
+        out.push(`<li>${inlineMarkdown(escapeHtml(bullet[1]))}</li>`);
+        index += 1;
+        continue;
+      }
+      const numbered = line.match(/^\s*\d+[.)]\s+(.*)$/);
+      if (numbered) {
+        flushParagraph();
+        if (listType !== "ol") {
+          closeList();
+          out.push("<ol>");
+          listType = "ol";
+        }
+        out.push(`<li>${inlineMarkdown(escapeHtml(numbered[1]))}</li>`);
+        index += 1;
+        continue;
+      }
+      paragraph.push(line);
+      index += 1;
+    }
+    flushParagraph();
+    closeList();
+    return out.join("");
+  }
+
+  // Троттлинг live-рендера: перерисовка не чаще, чем раз LIVE_RENDER_MS.
+  function queueLiveRender(assistant) {
+    liveRenderAssistant = assistant;
+    if (liveRenderTimer) return;
+    liveRenderTimer = window.setTimeout(() => {
+      liveRenderTimer = 0;
+      const current = liveRenderAssistant;
+      liveRenderAssistant = null;
+      if (!current || !current.wrap.isConnected) return;
+      if (current.rawText === current.renderedText) return;
+      current.renderedText = current.rawText;
+      current.content.innerHTML = renderMarkdownLite(current.rawText);
+      scrollToBottom();
+    }, LIVE_RENDER_MS);
+  }
+
+  function cancelLiveRender() {
+    if (liveRenderTimer) window.clearTimeout(liveRenderTimer);
+    liveRenderTimer = 0;
+    liveRenderAssistant = null;
+  }
+
   function addAssistantBubble() {
     dismissStartScreen();
     const wrap = document.createElement("div");
     wrap.className = "msg assistant streaming";
     const bubble = document.createElement("div");
     bubble.className = "bubble";
+    const reasoning = addReasoningBlock(bubble);
     const content = document.createElement("div");
     content.className = "content";
     const typing = document.createElement("span");
@@ -348,7 +583,7 @@
     wrap.append(bubble);
     els.messages.append(wrap);
     scrollToBottom();
-    return { wrap, bubble, content, typing, rawText: "" };
+    return { wrap, bubble, content, typing, rawText: "", renderedText: "", reasoning };
   }
 
   function dismissStartScreen() {
@@ -732,6 +967,11 @@
     }
     const content = document.createElement("div");
     content.className = "content";
+    if (message.reasoning_md) {
+      const reasoning = addReasoningBlock(bubble);
+      reasoning.root.hidden = false;
+      reasoning.body.textContent = message.reasoning_md;
+    }
     if (message.content_html) content.innerHTML = message.content_html;
     else content.textContent = message.content_md || "";
     bubble.append(content);
@@ -900,6 +1140,7 @@
   }
 
   function finishAssistant(assistant, data) {
+    cancelLiveRender();
     assistant.typing?.remove();
     assistant.wrap.classList.remove("streaming");
     assistant.wrap.dataset.messageId = String(data.message_id);
@@ -928,6 +1169,7 @@
   }
 
   async function failStream(assistant, text, message) {
+    cancelLiveRender();
     if (assistant && assistant.wrap.isConnected) assistant.wrap.remove();
     state.currentAssistant = null;
     restoreQuestion(text);
@@ -975,8 +1217,11 @@
         },
         delta(data) {
           assistant.rawText += data.text || "";
-          assistant.content.textContent += data.text || "";
+          queueLiveRender(assistant);
           scrollToBottom();
+        },
+        reasoning(data) {
+          appendReasoning(assistant, data.text || "");
         },
         sources(data) {
           state.currentSources = data.items || [];
@@ -999,6 +1244,7 @@
       }
     } catch (error) {
       if (error.name === "AbortError") {
+        cancelLiveRender();
         return;
       }
       if (error instanceof HttpError && error.code === "unauthorized") {

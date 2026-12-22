@@ -125,3 +125,29 @@ def test_chat_js_has_rating_and_lazy_history_handlers():
     assert "Загрузить ещё" in script
     assert "csrf-token" in script
     assert "/auth?next=" in script
+
+
+def test_chat_js_renders_reasoning_and_live_markdown():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    script = (root / "app" / "web" / "static" / "chat.js").read_text(encoding="utf-8")
+    css = (root / "app" / "web" / "static" / "app.css").read_text(encoding="utf-8")
+
+    # Блок размышлений: свёрнут по умолчанию, обычный текст, меньше и прозрачнее ответа.
+    assert "Размышление модели" in script
+    assert "addReasoningBlock" in script
+    assert "appendReasoning" in script
+    assert "details.hidden = true" in script
+    assert ".reasoning {" in css
+    assert "font-size: 13px" in css
+    assert "opacity: 0.8" in css
+    assert ".reasoning-text {" in css
+    assert "white-space: pre-wrap" in css
+
+    # Live-Markdown: экранирование до разметки, троттлинг, история из reasoning_md.
+    assert "renderMarkdownLite" in script
+    assert "queueLiveRender" in script
+    assert "cancelLiveRender" in script
+    assert "escapeHtml" in script
+    assert "reasoning_md" in script

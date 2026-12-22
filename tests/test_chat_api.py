@@ -13,7 +13,7 @@ from app.db.base import Base
 from app.db.models import Chat, Message, User
 from app.db.session import get_session, get_session_factory
 from app.main import create_app
-from app.rag.answer import AnswerMeta, RagCompleted, RagDelta
+from app.rag.answer import AnswerMeta, RagCompleted, RagDelta, RagReasoningDelta
 from app.rag.citations import Source
 from app.services.conversations import ConversationService
 from app.services.streams import (
@@ -41,14 +41,17 @@ SOURCE = Source(
 
 
 class FakeRag:
-    def __init__(self, *, text="Ответ по фрагменту [1]."):
+    def __init__(self, *, text="Ответ по фрагменту [1].", reasoning=None):
         self.text = text
+        self.reasoning = reasoning or []
         self.questions = []
         self.histories = []
 
     async def ask_stream(self, question, history=None, cancel=None):
         self.questions.append(question)
         self.histories.append(list(history or []))
+        for fragment in self.reasoning:
+            yield RagReasoningDelta(fragment)
         yield RagDelta(self.text)
         yield RagCompleted(
             status="grounded",
@@ -271,6 +274,70 @@ async def test_stop_is_idempotent_and_saves_partial_text(db):
         message = await session.get(Message, turn.assistant_message.id)
         assert message.status == "stopped"
         assert message.content_md == "Частичный ответ"
+
+
+@requires_db
+async def test_reasoning_event_is_streamed_and_persisted(db, monkeypatch):
+    from app.api import messages as messages_module
+
+    monkeypatch.setattr(
+        messages_module,
+        "get_rag_service",
+        lambda settings=None: FakeRag(
+            text="Ответ [1].", reasoning=["Думаю о запросе. ", "Уточняю."]
+        ),
+    )
+    registry = StreamRegistry()
+    app = _app(db, registry, LLMScheduler(timeout_seconds=1))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        events = await _stream(client, {"text": "Что такое Scrum?"})
+        feed = await client.get(f"/api/chats/{events[0][1]['chat_id']}/messages")
+
+    names = [name for name, _ in events]
+    assert names.count("reasoning") == 2
+    assert names.index("reasoning") < names.index("delta")
+    reasoning_text = "".join(
+        data["text"] for name, data in events if name == "reasoning"
+    )
+    assert reasoning_text == "Думаю о запросе. Уточняю."
+
+    async with db() as session:
+        messages = list(
+            (await session.scalars(select(Message).order_by(Message.seq))).all()
+        )
+    assert messages[1].status == "grounded"
+    assert messages[1].content_md == "Ответ [1]."
+    assert messages[1].reasoning_md == "Думаю о запросе. Уточняю."
+
+    payload = feed.json()
+    assert payload["items"][0]["reasoning_md"] is None
+    assert payload["items"][1]["reasoning_md"] == "Думаю о запросе. Уточняю."
+
+
+@requires_db
+async def test_stop_saves_partial_reasoning(db):
+    async with db() as session:
+        turn = await ConversationService(session).create_turn("Вопрос", None, user_id=db.user.id)
+    registry = StreamRegistry()
+    handle = registry.start(turn.chat.id)
+    handle.message_id = turn.assistant_message.id
+    handle.partial_text = "Частичный ответ"
+    handle.partial_reasoning = "Размышляю о части ответа"
+    app = _app(db, registry, LLMScheduler(timeout_seconds=1))
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        stopped = await client.post(f"/api/chats/{turn.chat.id}/stop")
+
+    assert stopped.status_code == 204
+    async with db() as session:
+        message = await session.get(Message, turn.assistant_message.id)
+        assert message.status == "stopped"
+        assert message.content_md == "Частичный ответ"
+        assert message.reasoning_md == "Размышляю о части ответа"
 
 
 @requires_db

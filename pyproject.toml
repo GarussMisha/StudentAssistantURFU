@@ -17,6 +17,7 @@ dependencies = [
     "langchain-core",
     "langchain-openai",
     "langchain-text-splitters",
+    "openai",
     "markitdown[pdf,docx]",
     "pymupdf4llm==1.28.2",
     "argon2-cffi",

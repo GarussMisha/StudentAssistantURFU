@@ -56,6 +56,7 @@ def message_payload(message: Message, rating: MessageRating | None = None) -> di
         "seq": message.seq,
         "role": message.role,
         "content_md": message.content_md,
+        "reasoning_md": message.reasoning_md,
         "status": message.status,
         "sources": message.sources or [],
         "rating": rating_payload(rating) if message.role == "assistant" else None,
@@ -150,5 +151,6 @@ async def stop_generation(
                 status="stopped",
                 sources=[],
                 meta={},
+                reasoning_md=handle.partial_reasoning,
             )
     return Response(status_code=204)

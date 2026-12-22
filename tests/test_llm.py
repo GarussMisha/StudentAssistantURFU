@@ -1,9 +1,9 @@
-"""Клиент LLM: параметры адаптера, разбор ответа и маппинг ошибок."""
+"""Клиент LLM: параметры адаптера, разбор ответа, размышления и маппинг ошибок."""
 
 from types import SimpleNamespace
 
 import pytest
-from app.rag.llm import LangChainLLM, LLMError, message_text
+from app.rag.llm import LangChainLLM, LLMError, LLMPiece, message_text
 
 
 class FakeModel:
@@ -24,12 +24,48 @@ class FakeModel:
             raise self.error
         return SimpleNamespace(content=self.content)
 
-    async def astream(self, messages):
-        self.calls.append(messages)
+
+class FakeStream:
+    """Имитация `AsyncStream` SDK `openai`: асинхронный контекст-менеджер и итератор."""
+
+    def __init__(self, chunks):
+        self.chunks = chunks
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return None
+
+    async def __aiter__(self):
+        for chunk in self.chunks:
+            yield chunk
+
+
+class FakeStreamClient:
+    """Имитация `AsyncOpenAI`: `chat.completions.create(**params, stream=True)`."""
+
+    def __init__(self, chunks, error=None):
+        self.chunks = chunks
+        self.requests = []
+        self.error = error
+        self.chat = SimpleNamespace(
+            completions=SimpleNamespace(create=self._create)
+        )
+
+    async def _create(self, **params):
+        self.requests.append(params)
         if self.error:
             raise self.error
-        for part in self.parts if self.parts is not None else [self.content]:
-            yield SimpleNamespace(content=part)
+        return FakeStream(self.chunks)
+
+
+def _chunk(content=None, reasoning=None, no_choices=False):
+    delta = SimpleNamespace(content=content)
+    if reasoning is not None:
+        delta.reasoning_content = reasoning
+    choices = [] if no_choices else [SimpleNamespace(delta=delta)]
+    return SimpleNamespace(choices=choices)
 
 
 def test_adapter_uses_settings_parameters():
@@ -88,28 +124,73 @@ async def test_provider_error_becomes_llm_error():
         await llm.complete(system="s", user="u")
 
 
-async def test_stream_yields_text_parts():
-    model = FakeModel(parts=["Ответ", " [1].", ""])
-    llm = LangChainLLM(model=model)
+async def test_stream_yields_text_and_reasoning_parts():
+    client = FakeStreamClient(
+        [
+            _chunk(reasoning="думаю"),
+            _chunk(content="Ответ", reasoning=" дальше"),
+            _chunk(content=" [1]."),
+        ]
+    )
+    llm = LangChainLLM(model=FakeModel(), stream_client=client)
 
     parts = [part async for part in llm.stream(system="s", user="u")]
 
-    assert parts == ["Ответ", " [1]."]
-    assert [message.type for message in model.calls[0]] == ["system", "human"]
+    assert parts == [
+        LLMPiece(text="", reasoning="думаю"),
+        LLMPiece(text="Ответ", reasoning=" дальше"),
+        LLMPiece(text=" [1]."),
+    ]
+    params = client.requests[0]
+    assert params["stream"] is True
+    assert params["messages"] == [
+        {"role": "system", "content": "s"},
+        {"role": "user", "content": "u"},
+    ]
+
+
+async def test_stream_uses_settings_parameters():
+    client = FakeStreamClient([_chunk(content="x")])
+    llm = LangChainLLM(model=FakeModel(), stream_client=client)
+
+    _ = [part async for part in llm.stream(system="s", user="u")]
+
+    params = client.requests[0]
+    assert params["model"] == "test-llm"
+    assert params["temperature"] == 0.2
+    assert params["top_p"] == 0.9
+    assert params["max_tokens"] == 1200
+    assert params["timeout"] == 90.0
 
 
 async def test_stream_overrides_temperature():
-    model = FakeModel(parts=["Ответ"])
-    llm = LangChainLLM(model=model)
+    client = FakeStreamClient([_chunk(content="Ответ")])
+    llm = LangChainLLM(model=FakeModel(), stream_client=client)
 
     parts = [part async for part in llm.stream(system="s", user="u", temperature=0)]
 
-    assert parts == ["Ответ"]
-    assert model.bound == {"temperature": 0}
+    assert parts == [LLMPiece(text="Ответ")]
+    assert client.requests[0]["temperature"] == 0
+
+
+async def test_stream_skips_empty_chunks():
+    client = FakeStreamClient(
+        [
+            _chunk(no_choices=True),
+            _chunk(content="", reasoning=""),
+            _chunk(content="текст"),
+        ]
+    )
+    llm = LangChainLLM(model=FakeModel(), stream_client=client)
+
+    parts = [part async for part in llm.stream(system="s", user="u")]
+
+    assert parts == [LLMPiece(text="текст")]
 
 
 async def test_stream_error_becomes_llm_error():
-    llm = LangChainLLM(model=FakeModel(error=RuntimeError("boom")))
+    client = FakeStreamClient([], error=RuntimeError("boom"))
+    llm = LangChainLLM(model=FakeModel(), stream_client=client)
 
     with pytest.raises(LLMError):
         async for _ in llm.stream(system="s", user="u"):

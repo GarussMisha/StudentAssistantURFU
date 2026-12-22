@@ -295,6 +295,12 @@ body.drawer-open { overflow: hidden; }
 .bubble blockquote { margin: 6px 0; padding: 6px 12px; border-left: 4px solid var(--warning); background: var(--warning-bg); border-radius: 6px; }
 .bubble a { overflow-wrap: anywhere; }
 
+/* Блок размышлений модели: свёрнут по умолчанию, шрифт меньше ответа, слегка
+   прозрачный. Контраст: var(--text) с opacity 0.8 — не ниже 4.5:1 в обеих темах. */
+.reasoning { margin: 0 0 8px; font-size: 13px; color: var(--text); opacity: 0.8; }
+.reasoning summary { cursor: pointer; user-select: none; font-weight: 600; }
+.reasoning-text { margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
 /* Точка-маркер цитаты: малый полупрозрачный кружок-суперскрипт в цвет
    бренда; при hover/focus — полная прозрачность и мягкое поле --brand-soft. */
 .citation {
