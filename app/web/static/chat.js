@@ -7,6 +7,7 @@
     chats: [],
     busy: false,
     limitReached: false,
+    stopping: false,
     controller: null,
     currentQuestion: "",
     currentAssistant: null,
@@ -1254,10 +1255,13 @@
       if (error instanceof HttpError && error.code === "chat_limit_reached") {
         assistant.wrap.remove();
         state.currentAssistant = null;
-        setLimitReached();
         showToast(error.message);
         if (chatIdAtStart) await openChat(chatIdAtStart);
         else newChat();
+        // openChat/newChat сбрасывают потолок (resetLimit) — восстанавливаем
+        // уведомление и блокировку ввода после перерисовки, иначе оно гаснет
+        // в том же тике (п. 33 review-action-plan).
+        setLimitReached();
         restoreQuestion(text);
         await loadChats();
         return;
@@ -1285,7 +1289,10 @@
   }
 
   async function stopGeneration() {
-    if (!state.busy) return;
+    // Флаг от повторного клика: пока идёт await запроса остановки, busy ещё
+    // не снят, и второй клик слал бы второй POST /stop и дубль пометки.
+    if (!state.busy || state.stopping) return;
+    state.stopping = true;
     const chatId = state.chatId;
     const assistant = state.currentAssistant;
     if (chatId) {
@@ -1295,11 +1302,15 @@
           headers: { "X-CSRF-Token": csrfToken() },
           credentials: "same-origin",
         });
-        if (handleUnauthorized(response)) return;
+        if (handleUnauthorized(response)) {
+          state.stopping = false;
+          return;
+        }
       } catch (_) {
         showToast("Не удалось отправить остановку");
       }
     }
+    state.stopping = false;
     markAssistantStopped(assistant);
     state.currentAssistant = null;
     state.controller?.abort();

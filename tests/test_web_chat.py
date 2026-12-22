@@ -151,3 +151,24 @@ def test_chat_js_renders_reasoning_and_live_markdown():
     assert "cancelLiveRender" in script
     assert "escapeHtml" in script
     assert "reasoning_md" in script
+
+
+def test_chat_js_limit_notice_survives_rerender_and_stop_guard():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    script = (root / "app" / "web" / "static" / "chat.js").read_text(encoding="utf-8")
+
+    # П. 33 review-action-plan: уведомление о потолке чата и блокировка ввода
+    # должны переживать перерисовку — setLimitReached() вызывается после
+    # openChat()/newChat(), которые сбрасывают потолок через resetLimit().
+    branch = script.split('error.code === "chat_limit_reached"', 1)[1]
+    branch = branch.split("restoreQuestion(text)", 1)[0]
+    assert "setLimitReached()" in branch
+    assert branch.index("setLimitReached()") > branch.index("openChat(chatIdAtStart)")
+    assert branch.index("setLimitReached()") > branch.index("newChat()")
+
+    # Защита от повторного клика «стоп»: пока идёт запрос остановки,
+    # второй клик игнорируется (один POST /stop, одна пометка).
+    assert "state.stopping" in script
+    assert "if (!state.busy || state.stopping) return;" in script
