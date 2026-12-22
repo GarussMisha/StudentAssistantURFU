@@ -64,7 +64,7 @@ app/rag/        # RAG-пайплайн: конвертация, нормализ
 app/schemas/    # Pydantic-модели
 app/services/   # доменные сервисы (auth, sessions, csrf, throttle, ratings, conversations)
 app/web/        # веб-интерфейс (Jinja2 + лёгкий JS + SSE, шаблоны /auth и /profile)
-data/kb/        # база знаний: raw/ и md/ вне git, manifest.yaml в git
+data/kb/        # база знаний: manifest.yaml и плейсхолдеры raw/, md/ в git; содержимое вне git
 migrations/     # Alembic: env.py и ревизии (единое дерево, не app/db/migrations)
 eval/           # датасет 20+20 и 5 multi-turn, runner, report.md
 openspec/       # спецификации и изменения — источник истины о требованиях
@@ -142,7 +142,7 @@ uv run python -m ruff check app tests scripts eval  # линтер
 ## Важные предостережения
 
 - `.env` содержит реальные ключи — **не показывать их содержимое в ответах и не коммитить** (в `.gitignore`).
-- `data/kb/` вне git: `raw/` и канонический Markdown (`md/`) не сохранять в историю. Исключение — `data/kb/manifest.yaml` (в git): он задаёт состав корпуса; побайтовые дубликаты в `raw/` в манифест не включать (они только логируются).
+- `data/kb/`: в git лежат только `manifest.yaml` и плейсхолдеры `.gitkeep` каталогов `raw/` и `md/`. Содержимое корпуса (исходники `raw/` и канонический Markdown `md/`) в историю не сохранять: оно вне git и раздаётся архивом `raw.zip` на Яндекс.Диске (ссылка — в README, шаг 2 «Запуск через Docker Compose»). `manifest.yaml` задаёт состав корпуса; побайтовые дубликаты в `raw/` в манифест не включать (они только логируются).
 - **Имена файлов в `raw/` — только ASCII-safe**: `doc_key` (имя без расширения) проверяется по `^[A-Za-z0-9_-]+$`, кириллица, пробелы и точки запрещены (`app/rag/manifest.py`).
 - **Alembic — только корневой `migrations/`.** Не создавать второе дерево (`app/db/migrations`, `alembic init` в подкаталоге): `alembic.ini` указывает на `migrations`, а дублирующие ревизии расходятся со схемой.
 - **Bind-mount и съёмные диски.** Docker Desktop не пробрасывает в контейнер каталоги со съёмных дисков (`DriveType: Removable`): `./data/kb` будет пустым. Держать проект на фиксированном диске (`C:`) или запускать ingest с хоста.
