@@ -30,4 +30,6 @@ htmlcov/
 docs/gost-standards-it.md
 
 # Отчёты аудита и код-ревью — локальные документы, не для публикации
+# (исключение: docs/review-action-plan.md ведётся в git, на него ссылается AGENTS.md)
 docs/review-*.md
+!docs/review-action-plan.md
