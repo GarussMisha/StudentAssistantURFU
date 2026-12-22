@@ -8,9 +8,16 @@ __pycache__/
 *.log
 logs/
 .env
-# База знаний: корпус и производный Markdown вне git, манифест — в git (04 FR-1)
+# База знаний: содержимое корпуса вне git, манифест — в git (04 FR-1);
+# каталоги raw/ и md/ присутствуют в репозитории плейсхолдерами .gitkeep
 data/kb/*
 !data/kb/manifest.yaml
+!data/kb/raw/
+data/kb/raw/*
+!data/kb/raw/.gitkeep
+!data/kb/md/
+data/kb/md/*
+!data/kb/md/.gitkeep
 eval/reports/
 eval/runs/
 node_modules/
