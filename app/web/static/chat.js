@@ -1055,7 +1055,7 @@
     }
   }
 
-  async function openChat(chatId) {
+  async function openChat(chatId, { keepLimit = false } = {}) {
     if (state.busy) {
       showToast("Дождитесь ответа или остановите генерацию");
       return;
@@ -1063,7 +1063,9 @@
     const token = ++state.loadToken;
     state.chatId = chatId;
     clearHistoryControls();
-    resetLimit();
+    // keepLimit: повторное открытие после chat_limit_reached сохраняет
+    // уведомление о потолке (иначе баннер гаснет на время загрузки истории).
+    if (!keepLimit) resetLimit();
     renderChats();
     els.messages.replaceChildren();
     const loading = document.createElement("p");
@@ -1255,12 +1257,13 @@
       if (error instanceof HttpError && error.code === "chat_limit_reached") {
         assistant.wrap.remove();
         state.currentAssistant = null;
+        setLimitReached();
         showToast(error.message);
-        if (chatIdAtStart) await openChat(chatIdAtStart);
+        // openChat перерисовывается без сброса потолка (keepLimit): баннер не
+        // гаснет на время загрузки истории; newChat синхронно зовёт
+        // resetLimit — восстанавливаем состояние после него (п. 33).
+        if (chatIdAtStart) await openChat(chatIdAtStart, { keepLimit: true });
         else newChat();
-        // openChat/newChat сбрасывают потолок (resetLimit) — восстанавливаем
-        // уведомление и блокировку ввода после перерисовки, иначе оно гаснет
-        // в том же тике (п. 33 review-action-plan).
         setLimitReached();
         restoreQuestion(text);
         await loadChats();
@@ -1295,6 +1298,7 @@
     state.stopping = true;
     const chatId = state.chatId;
     const assistant = state.currentAssistant;
+    const controller = state.controller;
     if (chatId) {
       try {
         const response = await fetch(`/api/chats/${chatId}/stop`, {
@@ -1313,7 +1317,9 @@
     state.stopping = false;
     markAssistantStopped(assistant);
     state.currentAssistant = null;
-    state.controller?.abort();
+    // Абортим только свой стрим: если done пришёл во время await fetch и уже
+    // начался новый генерирование, state.controller принадлежит ему.
+    if (controller && state.controller === controller) controller.abort();
     setBusy(false);
     await loadChats();
     if (chatId) {

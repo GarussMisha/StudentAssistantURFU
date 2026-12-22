@@ -165,10 +165,21 @@ def test_chat_js_limit_notice_survives_rerender_and_stop_guard():
     branch = script.split('error.code === "chat_limit_reached"', 1)[1]
     branch = branch.split("restoreQuestion(text)", 1)[0]
     assert "setLimitReached()" in branch
-    assert branch.index("setLimitReached()") > branch.index("openChat(chatIdAtStart)")
-    assert branch.index("setLimitReached()") > branch.index("newChat()")
+    # Перерисовка не сбрасывает потолок: openChat получает keepLimit,
+    # финальный setLimitReached() восстанавливает состояние после
+    # синхронного resetLimit() в newChat().
+    assert "openChat(chatIdAtStart, { keepLimit: true })" in branch
+    assert branch.rindex("setLimitReached()") > branch.index("newChat()")
 
     # Защита от повторного клика «стоп»: пока идёт запрос остановки,
-    # второй клик игнорируется (один POST /stop, одна пометка).
-    assert "state.stopping" in script
-    assert "if (!state.busy || state.stopping) return;" in script
+    # второй клик игнорируется (один POST /stop, одна пометка); флаг
+    # ставится и сбрасывается на всех выходах, аборт — только своего стрима.
+    stop_fn = script.split("async function stopGeneration()", 1)[1]
+    stop_fn = stop_fn.split("function submit", 1)[0]
+    assert "if (!state.busy || state.stopping) return;" in stop_fn
+    assert "state.stopping = true;" in stop_fn
+    assert stop_fn.count("state.stopping = false;") == 2
+    assert stop_fn.rindex("state.stopping = false;") < stop_fn.index(
+        "markAssistantStopped(assistant)"
+    )
+    assert "state.controller === controller" in stop_fn
