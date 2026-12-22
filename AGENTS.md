@@ -22,10 +22,13 @@
 стенда — в [`docs/current-state.md`](docs/current-state.md).
 
 - Активных изменений нет: `add-manifest-document-titles` (читаемые названия
-  документов в `data/kb/manifest.yaml`, переиндексация выполнена 2026-12-09) и
+  документов в `data/kb/manifest.yaml`, переиндексация выполнена 2026-12-09),
   `parallel-embedding-ingest` (параллельные батчи эмбеддингов,
-  `EMBEDDING_CONCURRENCY=2` — ~2.5× быстрее) реализованы, приняты и
-  заархивированы, их дельты слиты в `openspec/specs/`.
+  `EMBEDDING_CONCURRENCY=2` — ~2.5× быстрее) и `corpus-distribution`
+  (плейсхолдеры `.gitkeep` каталогов `data/kb/raw/` и `data/kb/md/` в git,
+  раздача корпуса архивом `raw.zip` на Яндекс.Диске, dot-файлы не считаются
+  лишними при индексации — 2026-12-22) реализованы, приняты и заархивированы,
+  их дельты слиты в `openspec/specs/`.
 - Остальные изменения (M0–M4, гибридный поиск BL-20, hardening по код-ревью и
   серия доработок веб-чата: `improve-chat-ui`, `refine-chat-ui`,
   `refine-citation-markers`, `refine-composer-scrollbar`,
