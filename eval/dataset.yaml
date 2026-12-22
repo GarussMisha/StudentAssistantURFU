@@ -1,9 +1,10 @@
 # Полный датасет (пересобран под новый корпус от 2026-12-06): 20 grounded + 20 ungrounded.
-# Корпус: 19 документов манифеста (data/kb/manifest.yaml), проиндексированы все.
-# corpus_content_hash фиксирует состояние индекса после полной переиндексации.
+# Корпус: 20 документов манифеста (data/kb/manifest.yaml), проиндексированы все
+# (20-й — свод БЗ Проектного практикума УрФУ, добавлен 2026-12-22).
+# corpus_content_hash фиксирует состояние индекса (обновлён 2026-12-22).
 version: 1
 
-corpus_content_hash: "70be6838bfe37b6d11da4fcba9f2d4b218e226223c9c9d409c1042eb71c9c43a"
+corpus_content_hash: "94260ee07941e905d634b62c2bead2e1cc0c0a6d2aa1ee8ea15e94d3d381cf47"
 
 questions:
   # ==== methodical (2) ====
