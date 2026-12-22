@@ -193,7 +193,7 @@
 
 - [x] **33. Поток `chat_limit_reached` скрывает уведомление о потолке чата сразу** — `app/web/static/chat.js:830–839,647,706` vs `openspec/specs/web-chat/spec.md` («Потолок чата»)
   Проблема: после `setLimitReached()` немедленно вызываются `openChat()`/`newChat()`, которые синхронно зовут `resetLimit()` — уведомление о лимите гаснет в том же тике и ввод разблокируется, хотя спека обещает блокировку ввода и предложение создать новый чат. Находка ревью change `refine-chat-ui` (2026-12-09); преждущее поведение, этим изменением не введено.
-  Сделано: коммит `175535a` — в ветке `chat_limit_reached` `setLimitReached()` вызывается после `openChat()`/`newChat()`, баннер и блокировка ввода переживают перерисовку; в `stopGeneration` добавлен флаг `state.stopping` — повторный клик во время `await fetch` игнорируется (один `POST /stop`, одна пометка «Ответ остановлен»); строковый тест `tests/test_web_chat.py` + `node --check chat.js`.
+  Сделано: коммит `175535a` — в ветке `chat_limit_reached` `setLimitReached()` вызывается после `openChat()`/`newChat()`, баннер и блокировка ввода переживают перерисовку; в `stopGeneration` добавлен флаг `state.stopping` — повторный клик во время `await fetch` игнорируется (один `POST /stop`, одна пометка «Ответ остановлен»); строковый тест `tests/test_web_chat.py` + `node --check chat.js`. Полировка по ревью — коммит `c44099a`: `openChat(chatId, { keepLimit: true })` не гасит баннер на время загрузки истории, `stopGeneration()` абортит только свой стрим (`state.controller === controller`), тест фиксирует установку/сбросы `state.stopping`.
 
 ---
 
