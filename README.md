@@ -194,7 +194,8 @@ openspec validate "<имя-изменения>" --strict
    | `EMBEDDING_API_KEY` | ключ сервера эмбеддингов |
    | `EMBEDDING_MODEL` | модель эмбеддингов, например `text-embedding-qwen3-embedding-0.6b` (LM Studio) |
 
-   `COOKIE_SECURE=false` — значение по умолчанию, для HTTP-стенда без TLS верно.
+   `COOKIE_SECURE=false` — в шаблоне уже стоит `false` (дефолт кода — `true`,
+   он нужен для HTTPS); для HTTP-стенда без TLS оставьте `false`.
 
    > Размерность векторов определяется при создании коллекции по модели
    > эмбеддингов; при смене модели на уже проиндексированном корпусе нужна
@@ -208,7 +209,7 @@ openspec validate "<имя-изменения>" --strict
    ```
 
 6. **Проверить готовность**: откройте `http://localhost:8000/health` —
-   `postgres` и `qdrant` должны быть `ok`; `llm` и `embedding` — `ok`, если
+   компоненты `db` и `qdrant` должны быть `ok`; `llm` и `embedding` — `ok`, если
    провайдеры доступны.
 
 7. **Проиндексировать корпус** — 20 документов, 18880 чанков; прогон займёт
@@ -244,7 +245,7 @@ openspec validate "<имя-изменения>" --strict
 ```bash
 # 1. Настроить окружение
 cp .env.example .env
-#    отредактируйте .env: LLM_BASE_URL / EMBEDDING_BASE_URL, ключи, БД
+#    отредактируйте .env: LLM_BASE_URL / EMBEDDING_BASE_URL, ключи и модели
 
 # 2. Подготовить базу знаний в data/kb/raw/
 #    manifest.yaml уже в репозитории; исходники корпуса (PDF/DOCX/MD) выдаются
