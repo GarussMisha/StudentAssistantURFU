@@ -21,14 +21,17 @@
 Кратко — здесь, подробная хронология изменений, цифры прогонов eval и детали
 стенда — в [`docs/current-state.md`](docs/current-state.md).
 
-- Активных изменений нет: `add-manifest-document-titles` (читаемые названия
+- Приняты и заархивированы: `add-reasoning-and-live-markdown` (размышления
+  модели в веб-чате: свёрнутый блок «Размышление модели» + live-рендер
+  Markdown ответов; SSE-событие `reasoning`, `Message.reasoning_md`, миграция
+  `0004`, стриминг через `openai.AsyncOpenAI` — 2026-12-22),
+  `add-manifest-document-titles` (читаемые названия
   документов в `data/kb/manifest.yaml`, переиндексация выполнена 2026-12-09),
   `parallel-embedding-ingest` (параллельные батчи эмбеддингов,
   `EMBEDDING_CONCURRENCY=2` — ~2.5× быстрее) и `corpus-distribution`
   (плейсхолдеры `.gitkeep` каталогов `data/kb/raw/` и `data/kb/md/` в git,
   раздача корпуса архивом `raw.zip` на Яндекс.Диске, dot-файлы не считаются
-  лишними при индексации — 2026-12-22) реализованы, приняты и заархивированы,
-  их дельты слиты в `openspec/specs/`.
+  лишними при индексации — 2026-12-22), их дельты слиты в `openspec/specs/`.
 - Остальные изменения (M0–M4, гибридный поиск BL-20, hardening по код-ревью и
   серия доработок веб-чата: `improve-chat-ui`, `refine-chat-ui`,
   `refine-citation-markers`, `refine-composer-scrollbar`,
@@ -51,7 +54,7 @@
 | Backend | Python 3.14 (строго `>=3.14,<3.15`), FastAPI, uvicorn |
 | БД | PostgreSQL — источник истины (SQLAlchemy async + Alembic) |
 | Векторы | Qdrant (производный индекс; текст чанка дублируется в payload) |
-| LLM / эмбеддинги | OpenAI-совместимый протокол: генерация — LangChain, эмбеддинги — прямой `httpx` к `/embeddings`; в текущем `.env` генерация — локальный сервер Basalt (`qwen4`), эмбеддинги — LM Studio (настройка через `.env`, без правки кода) |
+| LLM / эмбеддинги | OpenAI-совместимый протокол: генерация — LangChain (`complete`) и `openai` SDK (стриминг с `reasoning_content`), эмбеддинги — прямой `httpx` к `/embeddings`; в текущем `.env` генерация — локальный сервер Basalt (`qwen4`), эмбеддинги — LM Studio (настройка через `.env`, без правки кода) |
 | Сбор документации | markitdown + pymupdf4llm (PDF/DOCX → канонический Markdown) |
 | Веб | Jinja2 + лёгкий JS (fetch + SSE), серверный рендеринг, **без SPA и сборки фронтенда** |
 | Безопасность | Argon2id, HttpOnly-cookie, CSRF, rate-limit |

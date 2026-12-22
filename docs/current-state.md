@@ -9,14 +9,49 @@
 
 ## Активные изменения
 
-Нет. `add-manifest-document-titles` (читаемые названия документов в
-`data/kb/manifest.yaml`, переиндексация 2026-12-09),
+Активных изменений нет.
+
+Приняты и заархивированы: `add-reasoning-and-live-markdown` (размышления
+модели в веб-чате — свёрнутый блок «Размышление модели» + live-рендер
+Markdown ответов; SSE-событие `reasoning`, `Message.reasoning_md`, миграция
+`0004`, стриминг через `openai.AsyncOpenAI`, 2026-12-22),
+`add-manifest-document-titles` (читаемые названия
+документов в `data/kb/manifest.yaml`, переиндексация 2026-12-09),
 `parallel-embedding-ingest` (параллельные батчи эмбеддингов,
 `EMBEDDING_CONCURRENCY=2`) и `corpus-distribution` (плейсхолдеры `.gitkeep`
 каталогов `data/kb/raw/` и `data/kb/md/` в git, раздача корпуса архивом
 `raw.zip` на Яндекс.Диске, dot-файлы не считаются лишними при индексации,
-2026-12-22) реализованы, приняты и заархивированы, их дельты слиты в
-`openspec/specs/`.
+2026-12-22) — их дельты слиты в `openspec/specs/`.
+
+## 2026-12-22 — размышления модели и live-Markdown (`add-reasoning-and-live-markdown`)
+
+**Бэкенд.** `LangChainLLM.stream` переведён с `ChatOpenAI.astream` на
+`openai.AsyncOpenAI` (`stream=True`): из чанка извлекаются `delta.content` и
+`delta.reasoning_content` (модели с размышлениями отдают их раздельно),
+параметры — из настроек (`temperature`, `top_p`, `max_tokens`, `timeout`);
+`complete()` остался на LangChain. `LLMClient.stream` теперь отдаёт
+`AsyncIterator[LLMPiece]` (`text` + `reasoning`). `RagService` пробрасывает
+`RagReasoningDelta` до первого текстового дельта в grounded- и ungrounded-
+путях и накапливает reasoning в `_StreamState`. В БД — колонка
+`messages.reasoning_md` (миграция `0004_message_reasoning`); SSE-событие
+`reasoning` в `POST /api/messages`; `reasoning_md` сохраняется при завершении
+и остановке (`StreamHandle.partial_reasoning`, `finish_message`,
+`GET /api/chats/{id}/messages`).
+
+**Фронтенд.** `chat.js`: клиентский рендерер Markdown `renderMarkdownLite`
+(сначала экранирование HTML, затем разметка; подмножество зеркалит
+`app/web/markdown.py` — заголовки, курсив/полужирный, код, ссылки, списки,
+цитирование), live-рендер `delta` с троттлингом 120 мс (`LIVE_RENDER_MS`), финальный рендер —
+после `completed`. Блок «Размышление модели» (`<details>`, свёрнут по
+умолчанию) — в живой стрим и в историю (`reasoning_md`); стиль: 13px,
+`opacity: 0.8`, обычный текст (`white-space: pre-wrap`) — меньше и
+прозрачнее ответа.
+
+**Проверка.** `pytest` — 461 passed, 0 failed; ruff — без замечаний;
+`node --check chat.js` — ок; `openspec validate --strict` — ок. Стенд
+пересобран, миграция применена. Принято пользователем 2026-12-22 (смоук на
+стенде: размышления стримятся, `reasoning_md` сохраняется в ленте); change
+заархивирован, дельты слиты в `openspec/specs/`.
 
 ## 2026-12-22 — свод базы знаний Проектного практикума в корпусе (ops, вне openspec)
 
