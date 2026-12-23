@@ -792,19 +792,23 @@ class RagService:
         sentinel = _SentinelStream()
         user = build_grounded_user_prompt(question, prepared.chunks, prepared.history)
 
-        async for piece in self._stream_llm(
+        stream = self._stream_llm(
             system=GROUNDED_SYSTEM_PROMPT, user=user, cancel=cancel
-        ):
-            if self._cancelled(cancel):
-                state.stopped = True
-                break
-            if piece.reasoning:
-                yield RagReasoningDelta(piece.reasoning)
-            if piece.text:
-                out = sentinel.feed(piece.text)
-                if out:
-                    state.emitted += out
-                    yield RagDelta(out)
+        )
+        try:
+            async for piece in stream:
+                if self._cancelled(cancel):
+                    state.stopped = True
+                    break
+                if piece.reasoning:
+                    yield RagReasoningDelta(piece.reasoning)
+                if piece.text:
+                    out = sentinel.feed(piece.text)
+                    if out:
+                        state.emitted += out
+                        yield RagDelta(out)
+        finally:
+            await stream.aclose()
 
         if self._cancelled(cancel):
             state.stopped = True
@@ -813,7 +817,9 @@ class RagService:
             if out:
                 state.emitted += out
                 yield RagDelta(out)
-            state.sentinel_only = sentinel.detected and not state.emitted.strip()
+            # Нестримовый путь всегда strip()-ает ответ; выравниваем хвостовые пробелы.
+            state.emitted = state.emitted.strip()
+            state.sentinel_only = sentinel.detected and not state.emitted
 
     async def _ungrounded_stream(
         self,
@@ -827,34 +833,41 @@ class RagService:
         buffer = ""
         first_line_done = False
 
-        async for piece in self._stream_llm(
+        stream = self._stream_llm(
             system=UNGROUNDED_SYSTEM_PROMPT, user=user, cancel=cancel
-        ):
-            if self._cancelled(cancel):
-                state.stopped = True
-                break
-            if piece.reasoning:
-                yield RagReasoningDelta(piece.reasoning)
-            if not first_line_done:
-                buffer += piece.text
-                if "\n" not in buffer:
+        )
+        try:
+            async for piece in stream:
+                if self._cancelled(cancel):
+                    state.stopped = True
+                    break
+                if piece.reasoning:
+                    yield RagReasoningDelta(piece.reasoning)
+                if not first_line_done:
+                    buffer += piece.text
+                    if "\n" not in buffer:
+                        continue
+                    first, rest = buffer.split("\n", 1)
+                    head = ensure_warning(first)
+                    emit = f"{head}\n{rest}" if rest else head
+                    state.emitted += emit
+                    yield RagDelta(emit)
+                    buffer = ""
+                    first_line_done = True
                     continue
-                first, rest = buffer.split("\n", 1)
-                head = ensure_warning(first)
-                emit = f"{head}\n{rest}" if rest else head
-                state.emitted += emit
-                yield RagDelta(emit)
-                buffer = ""
-                first_line_done = True
-                continue
-            if piece.text:
-                state.emitted += piece.text
-                yield RagDelta(piece.text)
+                if piece.text:
+                    state.emitted += piece.text
+                    yield RagDelta(piece.text)
+        finally:
+            await stream.aclose()
 
         if self._cancelled(cancel):
             state.stopped = True
-        if not state.stopped and not first_line_done:
-            text = ensure_warning(buffer)
-            state.emitted = text
-            if text:
-                yield RagDelta(text)
+        if not state.stopped:
+            if not first_line_done:
+                text = ensure_warning(buffer)
+                state.emitted = text
+                if text:
+                    yield RagDelta(text)
+            # Нестримовый путь strip()-ает ответ; выравниваем хвостовые пробелы.
+            state.emitted = state.emitted.strip()

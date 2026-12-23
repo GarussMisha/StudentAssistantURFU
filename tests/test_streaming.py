@@ -173,6 +173,17 @@ async def test_sentinel_after_sent_text_is_not_retried_and_is_stripped():
     assert completed.content_md.startswith(UNGROUNDED_WARNING)
 
 
+async def test_sentinel_in_middle_stream_matches_non_stream_trailing_whitespace():
+    response = f"Начало ответа. {SENTINEL} Продолжение.   "
+    full = await _service([response], [[_chunk()]]).ask("Вопрос")
+    stream_completed = (await _collect(_service([response], [[_chunk()]]), "Вопрос"))[-1]
+
+    assert full.status == "ungrounded"
+    assert stream_completed.status == full.status
+    assert stream_completed.content_md == full.content_md
+    assert not stream_completed.content_md.endswith(" ")
+
+
 async def test_sentinel_at_start_with_continuation_is_not_streamed():
     service = _service(
         [[SENTINEL, "\nОтвет по фрагменту [1]."]],
