@@ -188,6 +188,60 @@ async def test_sentinel_at_start_with_continuation_is_not_streamed():
     assert completed.content_md == "Ответ по фрагменту [1]."
 
 
+async def test_sentinel_with_whitespace_case_and_punctuation_is_filtered():
+    service = _service(
+        [[" ", SENTINEL.lower(), ".\n"], "Ответ из общих знаний."],
+        [[_chunk()]],
+    )
+
+    events = await _collect(service, "Вопрос")
+
+    deltas = [event.text for event in events if isinstance(event, RagDelta)]
+    completed = events[-1]
+    assert completed.status == "ungrounded"
+    assert all(SENTINEL.lower() not in delta for delta in deltas)
+    assert completed.content_md.startswith(UNGROUNDED_WARNING)
+
+
+async def test_ungrounded_stream_meta_matches_non_stream():
+    responses = ["Ответ из общих знаний."]
+    full = await _service(list(responses), [[]]).ask("Вопрос")
+
+    service_stream = _service(list(responses), [[]])
+    completed = (await _collect(service_stream, "Вопрос"))[-1]
+
+    assert completed.status == full.status
+    assert completed.content_md == full.content_md
+    assert completed.meta.chunks_in_context == full.meta.chunks_in_context == 0
+    assert completed.meta.top_score is None
+    assert full.meta.top_score is None
+    assert completed.meta.tokens_in == full.meta.tokens_in
+
+
+async def test_stop_during_retrieval_skips_llm():
+    event = asyncio.Event()
+
+    class StoppingRetrieval(FakeRetrieval):
+        async def search(self, question):
+            result = await super().search(question)
+            event.set()
+            return result
+
+    llm = FakeStreamLLM("Ответ")
+    service = RagService(
+        retrieval=StoppingRetrieval([[_chunk()]]),
+        llm=llm,
+        settings=get_settings(),
+    )
+
+    events = await _collect(service, "Вопрос", cancel=event.is_set)
+
+    assert events[-1].stopped is True
+    assert events[-1].status == "stopped"
+    assert events[-1].content_md == ""
+    assert llm.calls == []
+
+
 async def test_ungrounded_warning_is_the_first_delta():
     service = _service(
         [["Короткий ответ из общих знаний."]],

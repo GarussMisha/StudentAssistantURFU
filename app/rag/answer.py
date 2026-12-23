@@ -7,6 +7,7 @@
 """
 
 import asyncio
+import re
 from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass
 from time import perf_counter
@@ -45,6 +46,8 @@ REFUSAL_TEMPLATES = (
     "недостаточно данных",
 )
 MAX_ATTEMPTS = 2
+SENTINEL_FOLD = SENTINEL.casefold()
+_SENTINEL_RE = re.compile(re.escape(SENTINEL), re.IGNORECASE)
 
 
 class RetrievalProvider(Protocol):
@@ -114,6 +117,59 @@ class _StreamState:
     prepared: PreparedContext | None = None
 
 
+class _SentinelStream:
+    """Фильтр сентинела: буферизует начало ответа и не пускает маркер в поток."""
+
+    def __init__(self) -> None:
+        self.pending = ""
+        self.detected = False
+        self.leading = True
+
+    def feed(self, text: str, *, final: bool = False) -> str:
+        """Добавить фрагмент и вернуть безопасную для отправки часть текста."""
+        self.pending += text
+        if self.leading:
+            stripped = self.pending.lstrip()
+            folded = stripped.casefold()
+            if SENTINEL_FOLD.startswith(folded):
+                if folded and final:
+                    self.detected = True
+                if not final or folded:
+                    return ""
+                self.pending = ""
+                return ""
+            if folded.startswith(SENTINEL_FOLD):
+                self.detected = True
+                lead = len(self.pending) - len(stripped)
+                rest = self.pending[lead + len(SENTINEL) :]
+                rest = rest.lstrip(" \t\r\n.,;:!—–-")
+                self.pending = rest
+                self.leading = False
+                if not rest:
+                    return ""
+            else:
+                self.leading = False
+
+        if final:
+            out = self.pending
+            self.pending = ""
+        else:
+            hold = 0
+            max_hold = min(len(self.pending), len(SENTINEL) - 1)
+            for size in range(max_hold, 0, -1):
+                if SENTINEL_FOLD.startswith(self.pending[-size:].casefold()):
+                    hold = size
+                    break
+            split = len(self.pending) - hold
+            out = self.pending[:split]
+            self.pending = self.pending[split:]
+
+        cleaned = _SENTINEL_RE.sub("", out)
+        if cleaned != out:
+            self.detected = True
+        return cleaned
+
+
 def finalize_result(
     *,
     text: str,
@@ -149,6 +205,22 @@ def finalize_result(
     )
 
 
+def _contains_sentinel(text: str) -> bool:
+    """Сентинел ищется без учёта регистра (модель может изменить его регистр)."""
+    return SENTINEL_FOLD in text.casefold()
+
+
+def _strip_sentinel(text: str) -> tuple[str, bool]:
+    """Вырезать сентинел из ответа; флаг — текст состоял только из сентинела."""
+    stripped = text.strip()
+    if _contains_sentinel(stripped):
+        if stripped.casefold().startswith(SENTINEL_FOLD):
+            stripped = stripped[len(SENTINEL) :].lstrip(" \t\r\n.,;:!—–-")
+        stripped = _SENTINEL_RE.sub("", stripped).strip()
+        return stripped, not stripped
+    return stripped, False
+
+
 def _is_no_answer(body: str, *, grounded: bool) -> bool:
     """Пустой, слишком короткий, сентинел или шаблон отказа.
 
@@ -159,7 +231,7 @@ def _is_no_answer(body: str, *, grounded: bool) -> bool:
     normalized = body.strip().lower()
     if len(normalized) < MIN_ANSWER_LENGTH:
         return True
-    if SENTINEL.lower() in normalized:
+    if _contains_sentinel(body):
         return True
     if grounded:
         return False
@@ -242,7 +314,7 @@ class RagService:
         if chunks:
             text, prepared = await self._grounded_pass(question, prepared_history, chunks)
             tokens_in = prepared.tokens_in
-            insufficient = SENTINEL in text
+            text, insufficient = _strip_sentinel(text)
         else:
             insufficient = True
 
@@ -258,31 +330,34 @@ class RagService:
                 chunks = merged
                 text, prepared = await self._grounded_pass(question, prepared_history, chunks)
                 tokens_in = prepared.tokens_in
-                insufficient = SENTINEL in text
+                text, insufficient = _strip_sentinel(text)
             else:
                 chunks = []
                 prepared = None
                 insufficient = True
 
         grounded = False
+        meta_chunks: Sequence[RetrievedChunk] = []
         if insufficient:
             text, tokens_in = await self._ungrounded(question, prepared_history)
+            prepared = None
         else:
             grounded = True
+            meta_chunks = chunks
 
         duration_ms = int((perf_counter() - started) * 1000)
         meta = AnswerMeta(
             attempts=attempts,
             rewrite_used=rewrite_used,
             chunks_in_context=len(prepared.chunks) if prepared else 0,
-            top_score=_top_score(prepared.chunks if prepared else chunks),
+            top_score=_top_score(prepared.chunks if prepared else meta_chunks),
             tokens_in=tokens_in,
             duration_ms=duration_ms,
             model=self.llm.model_name,
         )
         result = finalize_result(
             text=text,
-            chunks=chunks,
+            chunks=meta_chunks,
             context_chunks=len(prepared.chunks) if prepared else 0,
             grounded=grounded,
             max_sources=self.settings.MAX_SOURCES,
@@ -442,6 +517,18 @@ class RagService:
         state = _StreamState()
         insufficient = not chunks
 
+        if self._cancelled(cancel):
+            yield self._stopped(
+                text="",
+                started=started,
+                attempts=attempts,
+                rewrite_used=rewrite_used,
+                prepared=None,
+                chunks=[],
+                tokens_in=0,
+            )
+            return
+
         if chunks:
             async for event in self._grounded_stream(
                 question, prepared_history, chunks, state, cancel
@@ -495,6 +582,17 @@ class RagService:
             )
             if merged:
                 chunks = merged
+                if self._cancelled(cancel):
+                    yield self._stopped(
+                        text="",
+                        started=started,
+                        attempts=attempts,
+                        rewrite_used=rewrite_used,
+                        prepared=None,
+                        chunks=[],
+                        tokens_in=0,
+                    )
+                    return
                 state = _StreamState()
                 async for event in self._grounded_stream(
                     question, prepared_history, chunks, state, cancel
@@ -520,6 +618,17 @@ class RagService:
                 insufficient = True
 
         if insufficient:
+            if self._cancelled(cancel):
+                yield self._stopped(
+                    text="",
+                    started=started,
+                    attempts=attempts,
+                    rewrite_used=rewrite_used,
+                    prepared=None,
+                    chunks=[],
+                    tokens_in=0,
+                )
+                return
             ungrounded_state = _StreamState()
             async for event in self._ungrounded_stream(
                 question, prepared_history, ungrounded_state, cancel
@@ -534,7 +643,7 @@ class RagService:
                     attempts=attempts,
                     rewrite_used=rewrite_used,
                     prepared=None,
-                    chunks=chunks,
+                    chunks=[],
                     tokens_in=tokens_in,
                 )
                 return
@@ -543,7 +652,7 @@ class RagService:
                 attempts=attempts,
                 rewrite_used=rewrite_used,
                 prepared=None,
-                chunks=chunks,
+                chunks=[],
                 tokens_in=tokens_in,
             )
             result = finalize_result(
@@ -599,18 +708,25 @@ class RagService:
         user: str,
     ) -> AsyncIterator[LLMPiece]:
         """Поток LLM с таймаутом первого токена."""
-        stream = self.llm.stream(system=system, user=user)
-        iterator = stream.__aiter__()
+        iterator = self.llm.stream(system=system, user=user).__aiter__()
         try:
-            async with asyncio.timeout(self.settings.LLM_FIRST_TOKEN_TIMEOUT_SECONDS):
-                first = await anext(iterator)
-        except StopAsyncIteration:
-            return
-        except TimeoutError as exc:
-            raise LLMError("LLM не прислала первый токен вовремя") from exc
-        yield first
-        async for piece in iterator:
-            yield piece
+            try:
+                async with asyncio.timeout(self.settings.LLM_FIRST_TOKEN_TIMEOUT_SECONDS):
+                    first = await anext(iterator)
+            except StopAsyncIteration:
+                return
+            except TimeoutError as exc:
+                raise LLMError("LLM не прислала первый токен вовремя") from exc
+            yield first
+            async for piece in iterator:
+                yield piece
+        finally:
+            aclose = getattr(iterator, "aclose", None)
+            if aclose is not None:
+                try:
+                    await aclose()
+                except Exception:  # ресурс не должен маскировать ошибку
+                    logger.warning("llm_stream_close_failed", exc_info=True)
 
     async def _grounded_stream(
         self,
@@ -629,8 +745,7 @@ class RagService:
             settings=self.settings,
         )
         state.prepared = prepared
-        buffer = ""
-        sentinel_mode = True
+        sentinel = _SentinelStream()
         user = build_grounded_user_prompt(question, prepared.chunks, prepared.history)
 
         async for piece in self._stream_llm(system=GROUNDED_SYSTEM_PROMPT, user=user):
@@ -639,31 +754,18 @@ class RagService:
                 break
             if piece.reasoning:
                 yield RagReasoningDelta(piece.reasoning)
-            if sentinel_mode:
-                buffer += piece.text
-                if SENTINEL.startswith(buffer):
-                    continue
-                sentinel_mode = False
-                if buffer.startswith(SENTINEL):
-                    buffer = buffer[len(SENTINEL) :]
-                    if not buffer.strip():
-                        state.sentinel_only = True
-                        buffer = ""
-                        continue
-                    buffer = buffer.lstrip("\n")
-                    if not buffer:
-                        continue
-                state.emitted += buffer
-                yield RagDelta(buffer)
-                buffer = ""
-            else:
-                state.emitted += piece.text
-                yield RagDelta(piece.text)
+            if piece.text:
+                out = sentinel.feed(piece.text)
+                if out:
+                    state.emitted += out
+                    yield RagDelta(out)
 
-        if not state.stopped and sentinel_mode and buffer.strip():
-            state.sentinel_only = True
-        if SENTINEL in state.emitted:
-            state.emitted = state.emitted.replace(SENTINEL, "").strip()
+        if not state.stopped:
+            out = sentinel.feed("", final=True)
+            if out:
+                state.emitted += out
+                yield RagDelta(out)
+            state.sentinel_only = sentinel.detected and not state.emitted.strip()
 
     async def _ungrounded_stream(
         self,
@@ -695,8 +797,9 @@ class RagService:
                 buffer = ""
                 first_line_done = True
                 continue
-            state.emitted += piece.text
-            yield RagDelta(piece.text)
+            if piece.text:
+                state.emitted += piece.text
+                yield RagDelta(piece.text)
 
         if not state.stopped and not first_line_done:
             text = ensure_warning(buffer)

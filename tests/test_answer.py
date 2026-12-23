@@ -193,6 +193,33 @@ async def test_sentinel_without_history_triggers_single_ungrounded_pass():
     assert result.meta.attempts == 1
 
 
+async def test_leading_whitespace_case_and_punctuation_sentinel_is_ungrounded():
+    service, _, _ = _service(
+        [_chunk(1)],
+        f"  {SENTINEL.lower()}.\n",
+        "Ответ из общих знаний.",
+    )
+
+    result = await service.ask("вопрос")
+
+    assert result.status == "ungrounded"
+    assert SENTINEL.lower() not in result.content_md
+    assert result.content_md.startswith(UNGROUNDED_WARNING)
+
+
+async def test_sentinel_with_continuation_is_stripped_and_grounded():
+    service, _, _ = _service(
+        [_chunk(1)],
+        f"{SENTINEL}\nОтвет по фрагменту [1].\nИСТОЧНИКИ: 1",
+    )
+
+    result = await service.ask("вопрос")
+
+    assert result.status == "grounded"
+    assert result.content_md == "Ответ по фрагменту [1]."
+    assert [source.chunk_id for source in result.sources] == ["id-1"]
+
+
 async def test_answer_without_valid_citations_becomes_ungrounded():
     service, _, _ = _service(
         [_chunk(1)],
