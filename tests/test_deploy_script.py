@@ -32,6 +32,7 @@ def harness(tmp_path):
     _fake_command(
         bin_dir / "git",
         'printf "git %s\\n" "$*" >> "$FAKE_LOG"\n'
+        'if [ "${FAKE_GIT_PULL_EXIT:-0}" != "0" ] && [ "$1" = "pull" ]; then exit 1; fi\n'
         'case "$1" in\n'
         "  symbolic-ref) exit 0;;\n"
         "  rev-parse) echo abc1234;;\n"
@@ -85,6 +86,8 @@ def test_deploy_order_flags_and_healthcheck(harness):
     assert lines.index("git symbolic-ref -q HEAD") < lines.index("git pull --ff-only")
     pull = next(line for line in lines if "docker compose" in line and " pull " in line)
     build = next(line for line in lines if "docker compose" in line and " build " in line)
+    rev_parse = lines.index("git rev-parse --short HEAD")
+    assert lines.index("git pull --ff-only") < rev_parse < lines.index(build)
     migrate = next(line for line in lines if "docker compose run --rm migrate" in line)
     up = next(line for line in lines if "docker compose up -d" in line)
     assert "postgres qdrant caddy" in pull
@@ -94,6 +97,19 @@ def test_deploy_order_flags_and_healthcheck(harness):
     assert " compose build " in build
     assert lines.index(pull) < lines.index(build) < lines.index(migrate) < lines.index(up)
     assert any(line.startswith("curl -fsS ") for line in lines)
+
+
+def test_deploy_git_pull_failure_stops_before_build(harness):
+    repo, env, log = harness
+    env["FAKE_GIT_PULL_EXIT"] = "1"
+
+    result = _run_deploy(repo, env)
+
+    assert result.returncode != 0
+    lines = log.read_text(encoding="utf-8").splitlines()
+    assert "git pull --ff-only" in lines
+    assert not any("rev-parse" in line for line in lines)
+    assert not any(line.startswith("docker ") for line in lines)
 
 
 def test_deploy_pull_failure_stops_before_build(harness):
