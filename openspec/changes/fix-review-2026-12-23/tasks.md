@@ -75,7 +75,9 @@
 
 ## 7. Проверка и завершение
 
-- [x] 7.1 Полный `pytest` (498 passed, 138 skipped без TEST_*), `ruff check`,
+- [x] 7.1 Полный `pytest` (455 passed, 125 skipped без TEST_*), `ruff check`,
       `node --check`, `openspec validate fix-review-2026-12-23 --strict`.
 - [x] 7.2 Обновить `docs/current-state.md`.
-- [ ] 7.3 Финальное ревью субагентом `reviewer`, исправление 🔴-находок.
+- [x] 7.3 Финальное ревью субагентом `reviewer`, исправление 🔴-находок.
+- [x] 7.4 Повторное ревью после исправлений: блокеров нет; синхронизировать
+      дельту `knowledge-base` и заархивировать change.
