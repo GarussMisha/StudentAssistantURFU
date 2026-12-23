@@ -139,7 +139,7 @@ uv run python -m ruff check app tests scripts eval  # линтер
 
 ## Стиль кода и соглашения
 
-- **Ruff**: line-length 100, target py314, правила `E, F, I, UP, B, SIM, ASYNC`. src: `app`, `tests`.
+- **Ruff**: line-length 100, target py314, правила `E, F, I, UP, B, BLE, SIM, ASYNC, RUF100`. src: `app`, `tests`, `scripts`, `eval`.
 - Асинхронность сквозная: SQLAlchemy async, httpx, FastAPI — использовать `async` везде, где есть I/O.
 - Конфигурация только через `pydantic-settings` (`app/core/config.py`) и переменные окружения; не хардкодить URL/ключи/модели.
 - Тесты: pytest + pytest-asyncio (auto), respx для моков HTTP, pytest-cov; файлы в `tests/`.

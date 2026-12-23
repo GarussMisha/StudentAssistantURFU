@@ -495,7 +495,7 @@ uv run python scripts/reset_password.py --email user@urfu.ru
 `scripts/deploy.sh` идемпотентен и запускается на сервере:
 
 ```bash
-./scripts/deploy.sh    # git pull → pull образов → build с тегом коммита → миграции → up -d → healthcheck
+./scripts/deploy.sh    # git pull → pull всех закреплённых образов → build --no-cache → миграции → up -d → healthcheck
 ```
 
 Скрипт останавливается до `up -d`, если миграция упала (старая версия продолжает
