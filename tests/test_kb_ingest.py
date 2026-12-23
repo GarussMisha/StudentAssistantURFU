@@ -487,3 +487,128 @@ async def test_manifest_title_overrides_first_h1(tmp_path, session_factory, inde
     assert {result.status for result in report.results} == {"indexed"}
     row = await get_document(session_factory, "a")
     assert row.title == "Читаемое имя"
+
+
+@requires_services
+async def test_manifest_title_override_triggers_reindex(tmp_path, session_factory, index):
+    kb = make_kb(tmp_path, {"a.md": LONG_TEXT})
+    await service(kb, session_factory, index, FakeEmbedder()).run()
+    before = await get_document(session_factory, "a")
+
+    manifest = yaml.safe_load((kb / "manifest.yaml").read_text(encoding="utf-8"))
+    manifest["documents"][0]["title"] = "Новое название"
+    (kb / "manifest.yaml").write_text(
+        yaml.safe_dump(manifest, allow_unicode=True), encoding="utf-8"
+    )
+    embedder = FakeEmbedder()
+    report = await service(kb, session_factory, index, embedder).run()
+
+    after = await get_document(session_factory, "a")
+    assert report.results[0].status == "indexed"
+    assert embedder.calls == 1
+    assert after.title == "Новое название"
+    assert after.content_sha256 == before.content_sha256
+    points, _ = await index.client.scroll(
+        collection_name=COLLECTION, limit=10, with_payload=True, with_vectors=False
+    )
+    assert all(point.payload["title"] == "Новое название" for point in points)
+
+
+@requires_services
+async def test_markdown_only_change_triggers_reindex(tmp_path, session_factory, index):
+    kb = make_kb(tmp_path, {"a.md": LONG_TEXT})
+    await service(kb, session_factory, index, FakeEmbedder()).run()
+    (kb / "md" / "a.md").write_text(
+        (kb / "md" / "a.md").read_text(encoding="utf-8") + "\n\nДОПОЛНЕНИЕ_В_MD_98765\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    embedder = FakeEmbedder()
+    report = await service(kb, session_factory, index, embedder).run()
+
+    assert report.results[0].status == "indexed"
+    assert embedder.calls == 1
+    assert any("ДОПОЛНЕНИЕ_В_MD_98765" in text for text in embedder.texts)
+
+
+@requires_services
+async def test_failed_target_removes_old_artifacts(tmp_path, session_factory, index):
+    kb = make_kb(tmp_path, {"a.md": LONG_TEXT})
+    await service(kb, session_factory, index, FakeEmbedder()).run()
+    (kb / "raw" / "a.md").write_text(LONG_TEXT_B, encoding="utf-8", newline="\n")
+    embedder = FakeEmbedder()
+    embedder.error = RuntimeError("embedding down")
+
+    report = await service(kb, session_factory, index, embedder).run()
+
+    assert report.results[0].status == "failed"
+    row = await get_document(session_factory, "a")
+    assert row.status == "failed"
+    assert row.chunks_count == 0
+    assert await count_chunks(session_factory, "a") == 0
+    assert await index.count_doc("a") == 0
+    assert not (kb / "md" / "a.md").exists()
+
+
+@requires_services
+async def test_duplicate_cleans_previous_indexed_artifacts(tmp_path, session_factory, index):
+    kb = make_kb(tmp_path, {"zzz.md": LONG_TEXT})
+    await service(kb, session_factory, index, FakeEmbedder()).run()
+    assert (kb / "md" / "zzz.md").is_file()
+
+    kb = make_kb(
+        tmp_path,
+        {"zzz.md": LONG_TEXT, "aaa.md": LONG_TEXT},
+        order=["aaa.md", "zzz.md"],
+    )
+    report = await service(kb, session_factory, index, FakeEmbedder()).run()
+
+    statuses = {result.doc_key: result.status for result in report.results}
+    assert statuses == {"aaa": "indexed", "zzz": "failed"}
+    loser = await get_document(session_factory, "zzz")
+    assert loser.status == "failed"
+    assert loser.chunks_count == 0
+    assert await count_chunks(session_factory, "zzz") == 0
+    assert await index.count_doc("zzz") == 0
+    assert not (kb / "md" / "zzz.md").exists()
+
+
+@requires_services
+async def test_qdrant_error_marks_failed_and_removes_old_artifacts(
+    tmp_path, session_factory, index, monkeypatch
+):
+    kb = make_kb(tmp_path, {"a.md": LONG_TEXT})
+    await service(kb, session_factory, index, FakeEmbedder()).run()
+    (kb / "raw" / "a.md").write_text(LONG_TEXT_B, encoding="utf-8", newline="\n")
+
+    async def broken_upsert(*args, **kwargs):
+        raise RuntimeError("qdrant down")
+
+    monkeypatch.setattr(index, "upsert", broken_upsert)
+    with pytest.raises(RuntimeError, match="qdrant down"):
+        await service(kb, session_factory, index, FakeEmbedder()).run()
+
+    row = await get_document(session_factory, "a")
+    assert row.status == "failed"
+    assert "qdrant" in (row.error_message or "")
+    assert row.chunks_count == 0
+    assert await count_chunks(session_factory, "a") == 0
+    assert await index.count_doc("a") == 0
+    assert not (kb / "md" / "a.md").exists()
+
+
+@requires_services
+async def test_successful_target_keeps_md_and_replaces_index(tmp_path, session_factory, index):
+    kb = make_kb(tmp_path, {"a.md": LONG_TEXT})
+    await service(kb, session_factory, index, FakeEmbedder()).run()
+    before_hash = (await get_document(session_factory, "a")).content_sha256
+
+    (kb / "raw" / "a.md").write_text(LONG_TEXT_B, encoding="utf-8", newline="\n")
+    report = await service(kb, session_factory, index, FakeEmbedder()).run()
+
+    after = await get_document(session_factory, "a")
+    assert report.results[0].status == "indexed"
+    assert after.content_sha256 != before_hash
+    assert (kb / "md" / "a.md").is_file()
+    assert await index.count_doc("a") == after.chunks_count

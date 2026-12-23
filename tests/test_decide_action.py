@@ -54,6 +54,16 @@ from app.services.kb_ingest import Action, DocumentState, decide_action
             Action.UPDATE_HASHES,
         ),
         (
+            DocumentState("indexed", "aa", "cc", file="a.pdf", material_type="book", title="A"),
+            {
+                "md_exists": True,
+                "source_sha256": "aa",
+                "md_content_sha256": "cc",
+                "metadata_changed": True,
+            },
+            Action.FULL,
+        ),
+        (
             DocumentState("indexed", "aa", "cc"),
             {"md_exists": True, "source_sha256": "aa", "force": True},
             Action.FULL,

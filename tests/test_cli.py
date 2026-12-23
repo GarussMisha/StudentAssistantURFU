@@ -84,6 +84,77 @@ def test_unknown_flag_exits_with_two():
     assert excinfo.value.code == 2
 
 
+@pytest.mark.parametrize(
+    ("flags", "message"),
+    [
+        (["--dry-run", "--recreate-collection"], "--dry-run несовместим"),
+        (["--doc", "a", "--recreate-collection"], "требует полный прогон"),
+        (["--verify", "--doc", "a"], "--verify несовместим"),
+        (["--verify", "--force"], "--verify несовместим"),
+    ],
+)
+async def test_incompatible_flags_return_config_error(tmp_path, flags, message):
+    from types import SimpleNamespace
+
+    from app.services.kb_ingest import KbIngestService
+
+    svc = KbIngestService(
+        settings=SimpleNamespace(),
+        session_factory=object(),
+        index=object(),
+        embedder=object(),
+        kb_dir=tmp_path,
+    )
+    kwargs = {
+        "doc_key": None,
+        "force": False,
+        "dry_run": False,
+        "verify": False,
+        "recreate_collection": False,
+    }
+    if "--doc" in flags:
+        kwargs["doc_key"] = flags[flags.index("--doc") + 1]
+    for flag, key in (
+        ("--force", "force"),
+        ("--dry-run", "dry_run"),
+        ("--verify", "verify"),
+        ("--recreate-collection", "recreate_collection"),
+    ):
+        if flag in flags:
+            kwargs[key] = True
+
+    with pytest.raises(IngestConfigError, match=message):
+        await svc.run(**kwargs)
+
+
+async def test_close_service_closes_index_and_engine_when_embedder_fails(monkeypatch):
+    import scripts.ingest as ingest_module
+
+    calls: list[str] = []
+
+    class Embedder:
+        async def aclose(self):
+            calls.append("embedder")
+            raise RuntimeError("boom")
+
+    class Index:
+        async def close(self):
+            calls.append("index")
+
+    async def fake_dispose():
+        calls.append("engine")
+
+    monkeypatch.setattr(ingest_module, "dispose_engine", fake_dispose)
+    service = FakeService()
+    service.embedder = Embedder()
+    service.index = Index()
+
+    with pytest.raises(RuntimeError, match="boom"):
+        await ingest_module._close_service(service)
+
+    assert calls == ["embedder", "index", "engine"]
+
+
 def test_configuration_error_returns_two(capsys):
     def broken_factory():
         raise RuntimeError("нет DATABASE_URL")

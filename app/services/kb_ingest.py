@@ -9,6 +9,7 @@
 переводит исключения в коды возврата.
 """
 
+import asyncio
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -64,6 +65,9 @@ class DocumentState:
     status: str
     source_sha256: str | None = None
     content_sha256: str | None = None
+    file: str = ""
+    material_type: str = ""
+    title: str = ""
 
 
 def decide_action(
@@ -74,6 +78,7 @@ def decide_action(
     source_sha256: str | None = None,
     md_content_sha256: str | None = None,
     duplicate_of: str | None = None,
+    metadata_changed: bool = False,
 ) -> Action:
     """Детерминированное решение по документу (04 FR-9)."""
     if duplicate_of:
@@ -93,6 +98,8 @@ def decide_action(
     if state.source_sha256 != source_sha256:
         return Action.CONVERT
     if md_content_sha256 is not None and md_content_sha256 != state.content_sha256:
+        return Action.FULL
+    if metadata_changed:
         return Action.FULL
     if md_content_sha256 is not None and md_content_sha256 == state.content_sha256:
         return Action.UPDATE_HASHES
@@ -182,6 +189,14 @@ class KbIngestService:
         recreate_collection: bool = False,
     ) -> IngestReport:
         """Полный/частичный прогон, `--dry-run` или `--verify`."""
+        if dry_run and recreate_collection:
+            raise IngestConfigError("--dry-run несовместим с --recreate-collection")
+        if recreate_collection and doc_key is not None:
+            raise IngestConfigError("--recreate-collection требует полный прогон без --doc")
+        if verify and (doc_key is not None or force or dry_run or recreate_collection):
+            raise IngestConfigError(
+                "--verify несовместим с --doc, --force, --dry-run и --recreate-collection"
+            )
         if verify:
             return await self.verify()
 
@@ -313,16 +328,37 @@ class KbIngestService:
         started = time.perf_counter()
         entry = prepass.get(doc_key)
         state = await self._load_state(doc_key)
-        md_exists = (self.md_dir / f"{doc_key}.md").is_file()
+        md_path = self.md_dir / f"{doc_key}.md"
+        md_exists = md_path.is_file()
+        md_text: str | None = None
+        if md_exists:
+            try:
+                md_text = await asyncio.to_thread(md_path.read_text, encoding="utf-8")
+            except OSError:
+                md_exists = False
+        md_content_sha256 = ids.content_sha256(md_text) if md_text is not None else None
+        expected_title = resolve_title(manifest_title, md_text or "", file)
+        metadata_changed = bool(
+            state is not None
+            and state.status == "indexed"
+            and (
+                state.file != file
+                or state.material_type != material_type
+                or state.title != expected_title
+            )
+        )
         action = decide_action(
             state,
             force=force,
             md_exists=md_exists,
             source_sha256=entry.source_sha256 if entry else None,
+            md_content_sha256=md_content_sha256,
             duplicate_of=entry.duplicate_of if entry else None,
+            metadata_changed=metadata_changed,
         )
+        had_indexed = state is not None and state.status == "indexed"
 
-        if action is Action.SKIP:
+        if action in (Action.SKIP, Action.UPDATE_HASHES):
             return self._finish(doc_key, "skipped", state=state, started=started)
 
         if action is Action.DUPLICATE:
@@ -334,9 +370,8 @@ class KbIngestService:
                 source_sha256=entry.source_sha256 if entry else None,
                 source_mtime=entry.source_mtime if entry else None,
             )
-            await self._remove_artifacts(doc_key)
             reason = f"дубликат файла {primary}"
-            await self._set_status(doc_key, "failed", error=reason)
+            await self._mark_failed(doc_key, reason, remove_old=True)
             return self._finish(doc_key, "failed", reason=reason, started=started)
 
         await self._ensure_row(
@@ -351,7 +386,7 @@ class KbIngestService:
         try:
             converted = await convert_document(self.raw_dir / file)
         except ConversionError as exc:
-            await self._set_status(doc_key, "failed", error=str(exc))
+            await self._mark_failed(doc_key, str(exc), remove_old=had_indexed)
             return self._finish(doc_key, "failed", reason=str(exc), started=started)
 
         title = resolve_title(manifest_title, converted.markdown, file)
@@ -365,9 +400,15 @@ class KbIngestService:
 
         if action is Action.CONVERT:
             if state and state.content_sha256 == converted.content_sha256:
-                self._write_markdown(doc_key, converted.markdown)
-                await self._restore_indexed(doc_key)
-                return self._finish(doc_key, "skipped", state=state, started=started)
+                metadata_same = bool(
+                    state.file == file
+                    and state.material_type == material_type
+                    and state.title == title
+                )
+                if metadata_same:
+                    self._write_markdown(doc_key, converted.markdown)
+                    await self._restore_indexed(doc_key)
+                    return self._finish(doc_key, "skipped", state=state, started=started)
             action = Action.FULL
 
         return await self._reindex(
@@ -397,7 +438,11 @@ class KbIngestService:
         chunks = chunk_document(markdown, doc_key=doc_key, title=title)
         if not chunks:
             reason = "документ не содержит текста для индексации"
-            await self._set_status(doc_key, "failed", error=reason)
+            await self._mark_failed(
+                doc_key,
+                reason,
+                remove_old=state is not None and state.status == "indexed",
+            )
             return self._finish(doc_key, "failed", reason=reason, started=started)
 
         await self._set_status(doc_key, "embedding")
@@ -406,7 +451,11 @@ class KbIngestService:
             vectors = await self.embedder.embed_documents(texts)
         except EmbeddingError as exc:
             reason = str(exc)
-            await self._set_status(doc_key, "failed", error=reason)
+            await self._mark_failed(
+                doc_key,
+                reason,
+                remove_old=state is not None and state.status == "indexed",
+            )
             return self._finish(doc_key, "failed", reason=reason, started=started)
 
         sparse_vectors: list[qmodels.SparseVector] = []
@@ -415,16 +464,25 @@ class KbIngestService:
                 sparse_vectors = await self._sparse().embed_documents(texts)
             except SparseEmbeddingError as exc:
                 reason = str(exc)
-                await self._set_status(doc_key, "failed", error=reason)
+                await self._mark_failed(
+                    doc_key,
+                    reason,
+                    remove_old=state is not None and state.status == "indexed",
+                )
                 return self._finish(doc_key, "failed", reason=reason, started=started)
 
+        remove_old = state is not None and state.status == "indexed"
         try:
             await self.index.ensure_collection(
                 len(vectors[0]),
                 sparse=self.settings.HYBRID_ENABLED,
             )
         except DimensionMismatchError as exc:
-            await self._set_status(doc_key, "failed", error=str(exc))
+            await self._mark_failed_safe(doc_key, str(exc), remove_old=remove_old)
+            raise
+        except Exception as exc:
+            reason = f"ошибка векторного индекса: {type(exc).__name__}"
+            await self._mark_failed_safe(doc_key, reason, remove_old=remove_old)
             raise
 
         points: list[qmodels.PointStruct] = []
@@ -449,8 +507,13 @@ class KbIngestService:
             )
 
         self._write_markdown(doc_key, markdown)
-        await self.index.delete_doc(doc_key)
-        await self.index.upsert(points)
+        try:
+            await self.index.delete_doc(doc_key)
+            await self.index.upsert(points)
+        except Exception as exc:
+            reason = f"ошибка векторного индекса: {type(exc).__name__}"
+            await self._mark_failed_safe(doc_key, reason, remove_old=remove_old)
+            raise
 
         try:
             await self._commit_indexed(
@@ -480,6 +543,9 @@ class KbIngestService:
                 status=row.status,
                 source_sha256=_hex(row.source_sha256),
                 content_sha256=_hex(row.content_sha256),
+                file=row.file,
+                material_type=row.material_type,
+                title=row.title or "",
             )
 
     async def _ensure_row(
@@ -587,13 +653,30 @@ class KbIngestService:
                 raise
 
     async def _remove_artifacts(self, doc_key: str) -> None:
-        await self.index.delete_doc(doc_key)
-        async with self.session_factory() as session:
-            row = await self._get_row(session, doc_key)
-            if row is not None:
-                await session.execute(delete(KbChunk).where(KbChunk.document_id == row.id))
-                row.chunks_count = 0
-                await session.commit()
+        try:
+            await self.index.delete_doc(doc_key)
+        finally:
+            async with self.session_factory() as session:
+                row = await self._get_row(session, doc_key)
+                if row is not None:
+                    await session.execute(delete(KbChunk).where(KbChunk.document_id == row.id))
+                    row.chunks_count = 0
+                    await session.commit()
+            (self.md_dir / f"{doc_key}.md").unlink(missing_ok=True)
+
+    async def _mark_failed(self, doc_key: str, reason: str, *, remove_old: bool) -> None:
+        await self._set_status(doc_key, "failed", error=reason)
+        if remove_old:
+            try:
+                await self._remove_artifacts(doc_key)
+            except Exception:
+                logger.exception("failed_artifact_cleanup_error", doc_key=doc_key)
+
+    async def _mark_failed_safe(self, doc_key: str, reason: str, *, remove_old: bool) -> None:
+        try:
+            await self._mark_failed(doc_key, reason, remove_old=remove_old)
+        except Exception:
+            logger.exception("failed_status_write_failed", doc_key=doc_key)
 
     async def _cleanup(self, manifest_keys: set[str]) -> list[DocumentResult]:
         """Уборка после полного прогона: `removed`, чанки, md/, сироты Qdrant."""
