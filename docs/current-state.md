@@ -9,11 +9,11 @@
 
 ## Активные изменения
 
-Активно изменение `fix-review-2026-12-23` — исправления по код-ревью
-`docs/review-2026-12-23.md` (51 замечание); артефакты подготовлены, ожидается
-финальное ревью и приёмка.
+Активных изменений нет.
 
-Приняты и заархивированы: `add-reasoning-and-live-markdown` (размышления
+Приняты и заархивированы: `fix-review-2026-12-23` (исправления по код-ревью
+`docs/review-2026-12-23.md` — 51 замечание, 2026-12-23),
+`add-reasoning-and-live-markdown` (размышления
 модели в веб-чате — свёрнутый блок «Размышление модели» + live-рендер
 Markdown ответов; SSE-событие `reasoning`, `Message.reasoning_md`, миграция
 `0004`, стриминг через `openai.AsyncOpenAI`, 2026-12-22),
@@ -51,10 +51,13 @@ Markdown ответов; SSE-событие `reasoning`, `Message.reasoning_md`,
   добавлены тесты `deploy.sh` и негативные HTTP-смоук-сценарии; `AGENTS.md`
   синхронизирован с ruff-правилами.
 
-**Проверка.** Полный `pytest`, `ruff`, `node --check`, `openspec validate
-fix-review-2026-12-23 --strict` — см. отчёт задачи; миграции БД не требуются.
-Изменения зафиксированы серией коммитов `261fbbd`…`6905095` и последующими
-коммитами артефактов/документации.
+**Проверка.** Полный `pytest` — 455 passed, 125 skipped (без
+`TEST_DATABASE_URL`/`TEST_QDRANT_URL`); `ruff check app tests scripts eval` —
+чисто; `node --check chat.js/profile.js/auth.js` — ок; `openspec validate
+fix-review-2026-12-23 --strict` — valid; повторное ревью `reviewer` — блокеров
+нет. Интеграционные тесты PostgreSQL/Qdrant локально не запускались. Миграции
+БД не требуются. Изменения зафиксированы коммитами `261fbbd`…`0600957`;
+change заархивирован, его дельты слиты в `openspec/specs/`.
 
 ## 2026-12-22 — размышления модели и live-Markdown (`add-reasoning-and-live-markdown`)
 
