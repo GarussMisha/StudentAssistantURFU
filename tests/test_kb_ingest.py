@@ -161,6 +161,27 @@ def test_resolve_title_truncates_to_300():
     assert len(resolve_title(long_title, "текст", "file.pdf")) == 300
 
 
+async def test_mark_failed_always_removes_artifacts():
+    svc = object.__new__(KbIngestService)
+    calls: list[tuple] = []
+
+    async def set_status(doc_key, status, *, error=None):
+        calls.append(("status", doc_key, status, error))
+
+    async def remove_artifacts(doc_key):
+        calls.append(("remove", doc_key))
+
+    svc._set_status = set_status
+    svc._remove_artifacts = remove_artifacts
+
+    await svc._mark_failed("doc", "причина")
+
+    assert calls == [
+        ("status", "doc", "failed", "причина"),
+        ("remove", "doc"),
+    ]
+
+
 def test_warnings_skip_dotfile_placeholder(tmp_path, caplog):
     import logging
 
@@ -534,15 +555,42 @@ async def test_markdown_only_change_triggers_reindex(tmp_path, session_factory, 
 
 @requires_services
 async def test_failed_target_removes_old_artifacts(tmp_path, session_factory, index):
-    kb = make_kb(tmp_path, {"a.md": LONG_TEXT})
+    kb = make_kb(tmp_path, {"a.md": LONG_TEXT, "b.md": LONG_TEXT_B})
     await service(kb, session_factory, index, FakeEmbedder()).run()
     (kb / "raw" / "a.md").write_text(LONG_TEXT_B, encoding="utf-8", newline="\n")
     embedder = FakeEmbedder()
     embedder.error = RuntimeError("embedding down")
 
-    report = await service(kb, session_factory, index, embedder).run()
+    report = await service(kb, session_factory, index, embedder).run(doc_key="a")
 
-    assert report.results[0].status == "failed"
+    assert [(result.doc_key, result.status) for result in report.results] == [("a", "failed")]
+    row = await get_document(session_factory, "a")
+    assert row.status == "failed"
+    assert row.chunks_count == 0
+    assert await count_chunks(session_factory, "a") == 0
+    assert await index.count_doc("a") == 0
+    assert not (kb / "md" / "a.md").exists()
+    other = await get_document(session_factory, "b")
+    assert other.status == "indexed"
+    assert other.chunks_count > 0
+    assert await count_chunks(session_factory, "b") == other.chunks_count
+    assert await index.count_doc("b") == other.chunks_count
+    assert (kb / "md" / "b.md").is_file()
+
+
+@requires_services
+async def test_first_failure_after_markdown_removes_artifacts(
+    tmp_path, session_factory, index, monkeypatch
+):
+    kb = make_kb(tmp_path, {"a.md": LONG_TEXT})
+
+    async def broken_upsert(*args, **kwargs):
+        raise RuntimeError("qdrant down")
+
+    monkeypatch.setattr(index, "upsert", broken_upsert)
+    with pytest.raises(RuntimeError, match="qdrant down"):
+        await service(kb, session_factory, index, FakeEmbedder()).run()
+
     row = await get_document(session_factory, "a")
     assert row.status == "failed"
     assert row.chunks_count == 0
