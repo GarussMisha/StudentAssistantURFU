@@ -12,6 +12,7 @@ from urllib.parse import quote
 
 import structlog
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -25,6 +26,7 @@ from app.api.errors import error_response
 from app.api.errors import request_id as _request_id
 from app.api.health import router as health_router
 from app.api.messages import router as messages_router
+from app.api.probes import close_probe_client
 from app.api.profile import router as profile_router
 from app.core.config import get_settings
 from app.core.logging import configure_logging
@@ -50,9 +52,45 @@ _STATUS_CODES = {
     503: "service_unavailable",
 }
 
+_HTTP_MESSAGES = {
+    400: "Некорректный запрос",
+    401: "Требуется вход в аккаунт",
+    403: "Доступ запрещён",
+    404: "Ресурс не найден",
+    405: "Метод не поддерживается",
+    409: "Конфликт состояния",
+    422: "Некорректные данные запроса",
+    429: "Слишком много запросов, попробуйте позже",
+    500: "Внутренняя ошибка сервера",
+    503: "Сервис временно недоступен",
+}
+
+_VALIDATION_MESSAGES = {
+    "missing": "Обязательное поле",
+    "string_type": "Ожидается строка",
+    "string_too_short": "Слишком короткое значение",
+    "string_too_long": "Слишком длинное значение",
+    "int_parsing": "Ожидается целое число",
+    "int_type": "Ожидается целое число",
+    "float_parsing": "Ожидается число",
+    "bool_parsing": "Ожидается логическое значение",
+    "json_invalid": "Некорректный JSON",
+    "literal_error": "Недопустимое значение",
+    "enum": "Недопустимое значение",
+    "greater_than": "Значение слишком мало",
+    "greater_than_equal": "Значение слишком мало",
+    "less_than": "Значение слишком велико",
+    "less_than_equal": "Значение слишком велико",
+}
+
 
 def _is_api(request: Request) -> bool:
-    return request.url.path.startswith("/api")
+    path = request.url.path
+    return path == "/api" or path.startswith("/api/")
+
+
+def _validation_message(error: dict) -> str:
+    return _VALIDATION_MESSAGES.get(str(error.get("type", "")), "Некорректное значение")
 
 
 async def _http_exception_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
@@ -61,7 +99,7 @@ async def _http_exception_handler(request: Request, exc: StarletteHTTPException)
             request,
             status_code=exc.status_code,
             code=_STATUS_CODES.get(exc.status_code, "http_error"),
-            message=str(exc.detail),
+            message=_HTTP_MESSAGES.get(exc.status_code, "Ошибка запроса"),
         )
     headers = dict(exc.headers or {})
     if _request_id(request):
@@ -74,7 +112,10 @@ async def _http_exception_handler(request: Request, exc: StarletteHTTPException)
 async def _validation_exception_handler(
     request: Request, exc: RequestValidationError
 ) -> JSONResponse:
-    fields = {".".join(str(part) for part in error["loc"]): error["msg"] for error in exc.errors()}
+    fields = {
+        ".".join(str(part) for part in error["loc"]): _validation_message(error)
+        for error in exc.errors()
+    }
     if _is_api(request):
         return error_response(
             request,
@@ -83,7 +124,7 @@ async def _validation_exception_handler(
             message="Некорректные данные запроса",
             details={"fields": fields},
         )
-    return JSONResponse(status_code=422, content={"detail": exc.errors()})
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(exc.errors())})
 
 
 async def _auth_required_handler(
@@ -159,6 +200,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         task.cancel()
         await wait_stopped(task)
+        await close_probe_client()
         await shutdown_rag_service()
 
 

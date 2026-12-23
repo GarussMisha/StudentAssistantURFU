@@ -23,6 +23,9 @@ EMAIL_BLOCK_SECONDS = 15 * 60
 REGISTRATION_MAX_ATTEMPTS = 10
 REGISTRATION_WINDOW_SECONDS = 15 * 60
 
+PASSWORD_CHANGE_MAX_FAILURES = 5
+PASSWORD_CHANGE_WINDOW_SECONDS = 15 * 60
+
 
 class _SlidingWindow:
     """Метки времени по ключу: скользящее окно и мягкий предел числа ключей."""
@@ -238,8 +241,48 @@ class RegistrationThrottle(_SlidingWindow):
         self._enforce_cap()
 
 
+class PasswordChangeThrottle(_SlidingWindow):
+    """Скользящее окно неверных текущих паролей по id пользователя."""
+
+    def __init__(
+        self,
+        *,
+        max_failures: int = PASSWORD_CHANGE_MAX_FAILURES,
+        window_seconds: float = PASSWORD_CHANGE_WINDOW_SECONDS,
+        max_keys: int = MAX_KEYS,
+    ) -> None:
+        super().__init__(window_seconds=window_seconds, max_keys=max_keys)
+        self.max_failures = max_failures
+
+    def retry_after(self, user_id: str, *, now: float | None = None) -> int | None:
+        """Секунды до снятия лимита или `None`, если смена разрешена."""
+        current = time.monotonic() if now is None else now
+        self._sweep(current)
+        failures = self._prune(user_id, current)
+        if len(failures) < self.max_failures:
+            return None
+        remaining = failures[0] + self.window_seconds - current
+        return max(1, math.ceil(remaining))
+
+    def register_failure(self, user_id: str, *, now: float | None = None) -> None:
+        """Учесть неверный текущий пароль."""
+        current = time.monotonic() if now is None else now
+        self._sweep(current)
+        failures = self._prune(user_id, current)
+        failures.append(current)
+        while len(failures) > self.max_failures:
+            failures.popleft()
+        self._events[user_id] = failures
+        self._enforce_cap()
+
+    def reset(self, user_id: str) -> None:
+        """Успешная смена пароля очищает счётчик пользователя."""
+        self._events.pop(user_id, None)
+
+
 _login_throttle = LoginThrottle()
 _registration_throttle = RegistrationThrottle()
+_password_change_throttle = PasswordChangeThrottle()
 
 
 def get_login_throttle() -> LoginThrottle:
@@ -250,3 +293,8 @@ def get_login_throttle() -> LoginThrottle:
 def get_registration_throttle() -> RegistrationThrottle:
     """Общий счётчик регистрации процесса."""
     return _registration_throttle
+
+
+def get_password_change_throttle() -> PasswordChangeThrottle:
+    """Общий счётчик неудачных смен пароля процесса."""
+    return _password_change_throttle

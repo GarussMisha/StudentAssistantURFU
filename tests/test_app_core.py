@@ -137,6 +137,62 @@ def test_http_exception_envelope_on_api():
     assert response.json()["error"]["code"] == "not_found"
 
 
+def test_api_http_messages_are_russian():
+    app = create_app()
+
+    @app.get("/api/_test/only-get")
+    async def _only_get() -> dict[str, bool]:
+        return {"ok": True}
+
+    client = TestClient(app)
+    missing = client.get("/api/missing")
+    wrong_method = client.post("/api/_test/only-get")
+
+    assert missing.json()["error"]["message"] == "Ресурс не найден"
+    assert wrong_method.status_code == 405
+    assert wrong_method.json()["error"]["message"] == "Метод не поддерживается"
+
+
+def test_api_prefix_requires_slash():
+    client = _client()
+
+    response = client.get("/apiary")
+
+    assert response.status_code == 404
+    assert "error" not in response.json()
+
+
+def test_validation_field_messages_are_russian():
+    app = create_app()
+
+    @app.get("/api/_test/validate")
+    async def _validate(value: int) -> dict[str, int]:
+        return {"value": value}
+
+    client = TestClient(app)
+    response = client.get("/api/_test/validate")
+
+    assert response.status_code == 422
+    fields = response.json()["error"]["details"]["fields"]
+    assert fields["query.value"] == "Обязательное поле"
+
+
+def test_unhandled_error_is_logged_once(caplog):
+    app = create_app()
+
+    @app.get("/api/_test/boom")
+    async def _boom() -> None:
+        raise RuntimeError("boom")
+
+    client = TestClient(app, raise_server_exceptions=False)
+    with caplog.at_level(logging.ERROR):
+        response = client.get("/api/_test/boom")
+
+    assert response.status_code == 500
+    assert caplog.text.count("unhandled_error") == 1
+    assert "request_failed" not in caplog.text
+
+
 def test_health_is_not_wrapped_in_error_envelope():
     client = _client()
 

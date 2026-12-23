@@ -84,8 +84,8 @@ def strip_markdown(text: str) -> str:
 def make_chat_title(text: str, limit: int = TITLE_LIMIT) -> str:
     """Заголовок из первого вопроса: 60 символов по слову, `…` при обрезке.
 
-    Если после границы слова остаётся меньше 10 символов, режем ровно по лимиту:
-    так заголовок не становится подозрительно коротким.
+    Если от границы слова до лимита остаётся не менее 10 символов, режем по слову;
+    иначе режем ровно по лимиту, чтобы не потерять информативный хвост.
     """
     cleaned = strip_markdown(text)
     if len(cleaned) < TITLE_MIN_CHARS:
@@ -95,7 +95,7 @@ def make_chat_title(text: str, limit: int = TITLE_LIMIT) -> str:
 
     cut = cleaned[:limit]
     space = cut.rfind(" ")
-    if space >= limit - 10:
+    if 0 <= space <= limit - 10:
         cut = cut[:space]
     cut = _TRAILING_RE.sub("", cut)
     if not cut:

@@ -113,7 +113,7 @@ class SessionService:
         result = await self.session.execute(
             delete(UserSession).where(UserSession.expires_at < _now())
         )
-        await self.session.commit()
+        await self.session.flush()
         return result.rowcount or 0
 
 
@@ -151,4 +151,15 @@ def set_csrf_cookie(response: Response, token: str, settings: Settings) -> None:
         samesite="lax",
         secure=settings.COOKIE_SECURE,
         path="/",
+    )
+
+
+def clear_csrf_cookie(response: Response, settings: Settings) -> None:
+    """Удалить CSRF-cookie с теми же атрибутами, что и при установке."""
+    response.delete_cookie(
+        CSRF_COOKIE,
+        path="/",
+        httponly=False,
+        samesite="lax",
+        secure=settings.COOKIE_SECURE,
     )

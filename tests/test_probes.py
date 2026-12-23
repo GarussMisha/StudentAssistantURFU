@@ -69,6 +69,13 @@ async def test_malformed_models_payload_is_degraded():
 
 
 @respx.mock
+async def test_non_list_models_payload_is_degraded():
+    respx.get(URL).mock(return_value=httpx.Response(200, json={"data": {"id": "test-llm"}}))
+
+    assert await _probe() == "degraded"
+
+
+@respx.mock
 async def test_result_is_cached_for_minute():
     route = respx.get(URL).mock(side_effect=[_models("test-llm"), httpx.Response(500)])
 

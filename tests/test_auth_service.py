@@ -10,17 +10,22 @@ from app.services.auth import (
     AuthService,
     InvalidCredentials,
     PasswordChangeError,
+    PasswordChangeTooManyAttempts,
     RegistrationError,
     TooManyAttempts,
     safe_next_path,
 )
 from app.services.sessions import SessionService, hash_token
-from app.services.throttle import LoginThrottle
+from app.services.throttle import LoginThrottle, PasswordChangeThrottle
 from sqlalchemy import select
 
 
-def _service(session, throttle=None) -> AuthService:
-    return AuthService(session, throttle=throttle or LoginThrottle())
+def _service(session, throttle=None, password_throttle=None) -> AuthService:
+    return AuthService(
+        session,
+        throttle=throttle or LoginThrottle(),
+        password_throttle=password_throttle or PasswordChangeThrottle(),
+    )
 
 
 def _context(user: User, row: UserSession) -> AuthContext:
@@ -330,6 +335,49 @@ async def test_change_password_errors(db_factory):
                 new_password_confirm="другой1234",
             )
         assert mismatch.value.code == "validation_error"
+
+
+async def test_change_password_is_throttled_after_five_wrong_current(db_factory):
+    async with db_factory() as session:
+        throttle = PasswordChangeThrottle()
+        service = _service(session, password_throttle=throttle)
+        user, _raw, row = await service.register(
+            email="student@urfu.ru",
+            password="старый123",
+            password_confirm="старый123",
+            consent=True,
+        )
+        context = _context(user, row)
+
+        for _ in range(5):
+            with pytest.raises(PasswordChangeError):
+                await service.change_password(
+                    context,
+                    current_password="неверный",
+                    new_password="новый1234",
+                    new_password_confirm="новый1234",
+                )
+
+        with pytest.raises(PasswordChangeTooManyAttempts) as error:
+            await service.change_password(
+                context,
+                current_password="старый123",
+                new_password="новый1234",
+                new_password_confirm="новый1234",
+            )
+        assert error.value.retry_after > 0
+
+
+async def test_login_rejects_overlong_password_without_argon2(monkeypatch):
+    def _fail(*_args):
+        raise AssertionError("Argon2 не должен вызываться для пароля длиннее 128")
+
+    monkeypatch.setattr("app.services.auth.verify_password", _fail)
+    monkeypatch.setattr("app.services.auth.verify_dummy_password", _fail)
+    service = AuthService(object(), throttle=LoginThrottle())
+
+    with pytest.raises(InvalidCredentials):
+        await service.login(email="student@urfu.ru", password="x" * 129, ip="127.0.0.1")
 
 
 async def test_logout_deletes_current_session(db_factory):

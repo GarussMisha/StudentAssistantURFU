@@ -22,7 +22,9 @@ async def cleanup_expired_sessions(
 ) -> int:
     """Удалить просроченные сессии; вернуть число строк."""
     async with factory() as session:
-        return await SessionService(session).cleanup_expired()
+        removed = await SessionService(session).cleanup_expired()
+        await session.commit()
+        return removed
 
 
 async def session_cleanup_loop(

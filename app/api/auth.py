@@ -24,6 +24,7 @@ from app.services.auth import (
 )
 from app.services.sessions import (
     CSRF_COOKIE,
+    clear_csrf_cookie,
     clear_session_cookie,
     generate_csrf_token,
     set_csrf_cookie,
@@ -199,5 +200,5 @@ async def logout(
     await AuthService(session, settings).logout(context)
     response = RedirectResponse(url="/auth", status_code=303)
     clear_session_cookie(response, settings)
-    response.delete_cookie(CSRF_COOKIE, path="/", samesite="lax")
+    clear_csrf_cookie(response, settings)
     return response

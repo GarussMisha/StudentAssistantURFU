@@ -1,7 +1,7 @@
 """Health-эндпоинты: liveness и сводная проверка состояния сервиса.
 
 Контракт: docs/research/03-cross-cutting-contracts.md §FR-10 (CC-08, CC-33,
-CC-36). `llm`/`embedding` пока не опрашиваются и возвращают `unknown`;
+CC-36). `llm`/`embedding` опрашиваются через `/models` с коротким таймаутом;
 `qdrant` считается `ok`, если HTTP-API отвечает, даже без коллекции.
 """
 

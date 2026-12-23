@@ -1,6 +1,6 @@
 """Троттлинг: пороги входа и регистрации, сброс, окно и уборка словаря."""
 
-from app.services.throttle import LoginThrottle, RegistrationThrottle
+from app.services.throttle import LoginThrottle, PasswordChangeThrottle, RegistrationThrottle
 
 
 def test_threshold_blocks_and_returns_retry_after():
@@ -184,3 +184,32 @@ def test_registration_rejected_attempts_do_not_extend_window():
     assert later is not None
     assert later < first
     assert throttle.retry_after("127.0.0.1", now=now + 901) is None
+
+
+def test_password_change_blocks_after_five_failures():
+    throttle = PasswordChangeThrottle()
+    now = 1000.0
+    for attempt in range(5):
+        assert throttle.retry_after("42", now=now + attempt) is None
+        throttle.register_failure("42", now=now + attempt)
+
+    retry = throttle.retry_after("42", now=now + 5)
+    assert retry is not None
+    assert 0 < retry <= 15 * 60
+    assert throttle.retry_after("43", now=now + 5) is None
+
+
+def test_password_change_reset_and_window_expiry():
+    throttle = PasswordChangeThrottle()
+    now = 1000.0
+    for attempt in range(4):
+        throttle.register_failure("42", now=now + attempt)
+    throttle.reset("42")
+    for attempt in range(4):
+        throttle.register_failure("42", now=now + 10 + attempt)
+
+    assert throttle.retry_after("42", now=now + 20) is None
+    for attempt in range(5):
+        throttle.register_failure("43", now=now + 100 + attempt)
+
+    assert throttle.retry_after("43", now=now + 1900) is None

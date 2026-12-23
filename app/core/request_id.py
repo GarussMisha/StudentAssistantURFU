@@ -75,8 +75,7 @@ class RequestIDMiddleware:
                     payload["error_code"] = state["error_code"]
                 if unhandled:
                     payload["error_code"] = "internal_error"
-                    _request_logger.exception("request_failed", **payload)
-                elif status_code >= 500:
+                if status_code >= 500:
                     _request_logger.error("request", **payload)
                 elif status_code >= 400:
                     _request_logger.warning("request", **payload)

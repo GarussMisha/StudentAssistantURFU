@@ -7,9 +7,18 @@ from app.db.models import Chat, User
 from app.db.session import get_session
 from app.main import create_app
 from app.services.sessions import CSRF_COOKIE
+from app.services.throttle import get_password_change_throttle
 from sqlalchemy import select
 
 pytestmark = pytest.mark.requires_db
+
+
+@pytest.fixture(autouse=True)
+def _clear_password_throttle():
+    throttle = get_password_change_throttle()
+    throttle._events.clear()
+    yield
+    throttle._events.clear()
 
 
 def _client(factory) -> httpx.AsyncClient:
@@ -173,3 +182,35 @@ async def test_change_password_requires_session_and_csrf(db_factory):
         )
         assert no_csrf.status_code == 403
         assert no_csrf.json()["error"]["code"] == "csrf_invalid"
+
+
+async def test_change_password_throttles_wrong_current_with_retry_after(db_factory):
+    async with _client(db_factory) as client:
+        await _register(client)
+        csrf = client.cookies.get(CSRF_COOKIE)
+        payload = {
+            "current_password": "неверный",
+            "new_password": "новый1234",
+            "new_password_confirm": "новый1234",
+        }
+        for _ in range(5):
+            failed = await client.post(
+                "/api/profile/password",
+                json=payload,
+                headers={"X-CSRF-Token": csrf},
+            )
+            assert failed.status_code == 422
+
+        blocked = await client.post(
+            "/api/profile/password",
+            json={
+                "current_password": "пароль123",
+                "new_password": "новый1234",
+                "new_password_confirm": "новый1234",
+            },
+            headers={"X-CSRF-Token": csrf},
+        )
+
+    assert blocked.status_code == 429
+    assert blocked.json()["error"]["code"] == "too_many_attempts"
+    assert int(blocked.headers["Retry-After"]) > 0

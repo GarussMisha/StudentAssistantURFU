@@ -11,6 +11,7 @@ from app.db.models import User, UserSession
 from app.db.session import normalize_database_url
 from app.services.sessions import (
     SessionService,
+    clear_csrf_cookie,
     clear_session_cookie,
     generate_token,
     hash_token,
@@ -159,3 +160,11 @@ def test_cookie_flags_follow_settings():
     cleared = Response()
     clear_session_cookie(cleared, settings)
     assert "sa_session=" in cleared.headers["set-cookie"]
+
+    cleared_csrf = Response()
+    clear_csrf_cookie(cleared_csrf, settings)
+    csrf_header = cleared_csrf.headers["set-cookie"]
+    assert csrf_header.startswith("csrf_token=")
+    assert "Secure" in csrf_header
+    assert "SameSite=lax" in csrf_header
+    assert "HttpOnly" not in csrf_header

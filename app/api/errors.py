@@ -22,6 +22,7 @@ def error_response(
     code: str,
     message: str,
     details: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     """Собрать ответ в конверте ошибок и запомнить код для access-лога."""
     current_id = request_id(request)
@@ -29,6 +30,9 @@ def error_response(
     payload_details: dict[str, Any] = {"request_id": current_id}
     if details:
         payload_details.update(details)
+    response_headers = {"X-Request-ID": current_id}
+    if headers:
+        response_headers.update(headers)
     return JSONResponse(
         status_code=status_code,
         content={
@@ -38,5 +42,5 @@ def error_response(
                 "details": payload_details,
             }
         },
-        headers={"X-Request-ID": current_id},
+        headers=response_headers,
     )

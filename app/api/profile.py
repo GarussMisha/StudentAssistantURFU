@@ -6,6 +6,7 @@
 
 from datetime import datetime
 from typing import Annotated
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -18,7 +19,11 @@ from app.api.errors import error_response
 from app.core.config import get_settings
 from app.db.models import Chat
 from app.db.session import get_session
-from app.services.auth import AuthService, PasswordChangeError
+from app.services.auth import (
+    AuthService,
+    PasswordChangeError,
+    PasswordChangeTooManyAttempts,
+)
 from app.services.conversations import ConversationService
 from app.services.sessions import set_csrf_cookie
 from app.services.streams import StreamRegistry, get_registry
@@ -43,8 +48,8 @@ class HistoryDeleteRequest(BaseModel):
     confirm: bool = False
 
 
-def _format_date(value: datetime) -> str:
-    return value.astimezone().strftime("%d.%m.%Y")
+def _format_date(value: datetime, timezone: str) -> str:
+    return value.astimezone(ZoneInfo(timezone)).strftime("%d.%m.%Y")
 
 
 async def _chat_count(session: AsyncSession, user_id: int) -> int:
@@ -66,8 +71,8 @@ async def profile_page(
         context={
             "email": user.email,
             "avatar": user.email[:1].upper(),
-            "registered_at": _format_date(user.created_at),
-            "consent_at": _format_date(user.consent_at),
+            "registered_at": _format_date(user.created_at, settings.APP_TIMEZONE),
+            "consent_at": _format_date(user.consent_at, settings.APP_TIMEZONE),
             "consent_version": user.consent_version,
             "chats_count": await _chat_count(session, user.id),
             "csrf_token": context.session.csrf_token,
@@ -94,6 +99,14 @@ async def change_password(
             current_password=payload.current_password,
             new_password=payload.new_password,
             new_password_confirm=payload.new_password_confirm,
+        )
+    except PasswordChangeTooManyAttempts as exc:
+        return error_response(
+            request,
+            status_code=429,
+            code="too_many_attempts",
+            message=str(exc),
+            headers={"Retry-After": str(exc.retry_after)},
         )
     except PasswordChangeError as exc:
         return error_response(

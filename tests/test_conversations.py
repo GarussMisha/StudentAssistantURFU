@@ -85,6 +85,18 @@ def test_title_is_unchanged_when_it_fits():
     assert make_chat_title(text) == text
 
 
+def test_title_cuts_by_word_when_space_is_far_from_limit():
+    text = "А" * 45 + " " + "Б" * 20
+
+    assert make_chat_title(text) == "А" * 45 + "…"
+
+
+def test_title_cuts_exactly_when_space_is_near_limit():
+    text = "А" * 55 + " " + "Б" * 10
+
+    assert make_chat_title(text) == "А" * 55 + " " + "Б" * 4 + "…"
+
+
 def test_cursor_roundtrip():
     chat = Chat(
         id=42,

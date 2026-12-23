@@ -5,6 +5,7 @@
 пользователя, а `next` допускает только локальные пути.
 """
 
+import asyncio
 import re
 from datetime import UTC, datetime
 
@@ -22,7 +23,12 @@ from app.services.passwords import (
     verify_password,
 )
 from app.services.sessions import SessionService
-from app.services.throttle import LoginThrottle, get_login_throttle
+from app.services.throttle import (
+    LoginThrottle,
+    PasswordChangeThrottle,
+    get_login_throttle,
+    get_password_change_throttle,
+)
 
 EMAIL_MAX_LENGTH = 254
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -77,6 +83,16 @@ class PasswordChangeError(AuthError):
         self.message = message
 
 
+class PasswordChangeTooManyAttempts(AuthError):
+    """Превышен порог неверных текущих паролей."""
+
+    message = "Слишком много попыток смены пароля, попробуйте позже"
+
+    def __init__(self, retry_after: int) -> None:
+        super().__init__(self.message)
+        self.retry_after = retry_after
+
+
 def normalize_email(email: str) -> str:
     """`strip()` + `lower()`; `+tags` сохраняются."""
     return email.strip().lower()
@@ -113,10 +129,12 @@ class AuthService:
         session: AsyncSession,
         settings: Settings | None = None,
         throttle: LoginThrottle | None = None,
+        password_throttle: PasswordChangeThrottle | None = None,
     ) -> None:
         self.session = session
         self.settings = settings or get_settings()
         self.throttle = throttle or get_login_throttle()
+        self.password_throttle = password_throttle or get_password_change_throttle()
         self.sessions = SessionService(session, self.settings)
 
     async def _find_user(self, email: str) -> User | None:
@@ -145,12 +163,13 @@ class AuthService:
             raise RegistrationError(fields)
 
         if await self._find_user(normalized) is not None:
-            verify_dummy_password(password)
+            await asyncio.to_thread(verify_dummy_password, password)
             raise RegistrationError({"email": _MESSAGES["email_taken"]})
 
+        password_hash = await asyncio.to_thread(hash_password, password)
         user = User(
             email=normalized,
-            password_hash=hash_password(password),
+            password_hash=password_hash,
             consent_at=datetime.now(UTC),
             consent_version=self.settings.CONSENT_VERSION,
         )
@@ -172,17 +191,23 @@ class AuthService:
         retry_after = self.throttle.retry_after(normalized, ip)
         if retry_after is not None:
             raise TooManyAttempts(retry_after=retry_after)
+        if not is_password_length_valid(password):
+            self.throttle.register_failure(normalized, ip)
+            raise InvalidCredentials
         user = await self._find_user(normalized)
 
-        if user is None or not verify_password(user.password_hash, password):
-            if user is None:
-                verify_dummy_password(password)
+        if user is None:
+            await asyncio.to_thread(verify_dummy_password, password)
+            self.throttle.register_failure(normalized, ip)
+            raise InvalidCredentials
+        valid = await asyncio.to_thread(verify_password, user.password_hash, password)
+        if not valid:
             self.throttle.register_failure(normalized, ip)
             raise InvalidCredentials
 
         self.throttle.reset(normalized, ip)
         if check_needs_rehash(user.password_hash):
-            user.password_hash = hash_password(password)
+            user.password_hash = await asyncio.to_thread(hash_password, password)
 
         await self.sessions.cleanup_expired()
         raw_token, row = await self.sessions.create(user)
@@ -204,12 +229,23 @@ class AuthService:
     ) -> str:
         """Сменить пароль, отозвать прочие сессии и ротировать CSRF."""
         user: User = context.user
-        if not verify_password(user.password_hash, current_password):
+        throttle_key = str(user.id)
+        retry_after = self.password_throttle.retry_after(throttle_key)
+        if retry_after is not None:
+            raise PasswordChangeTooManyAttempts(retry_after=retry_after)
+        valid_current = await asyncio.to_thread(
+            verify_password,
+            user.password_hash,
+            current_password,
+        )
+        if not valid_current:
+            self.password_throttle.register_failure(throttle_key)
             raise PasswordChangeError(
                 code="invalid_current_password",
                 field="current_password",
                 message=_MESSAGES["current_password"],
             )
+        self.password_throttle.reset(throttle_key)
         if not is_password_length_valid(new_password):
             raise PasswordChangeError(
                 code="validation_error",
@@ -229,7 +265,7 @@ class AuthService:
                 message=_MESSAGES["password_confirm"],
             )
 
-        user.password_hash = hash_password(new_password)
+        user.password_hash = await asyncio.to_thread(hash_password, new_password)
         await self.sessions.revoke_all(user.id, except_session_id=context.session.id)
         csrf_token = await self.sessions.rotate_csrf(context.session)
         await self.session.commit()
