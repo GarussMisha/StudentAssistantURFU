@@ -598,7 +598,7 @@ async def run_http_smoke(url: str, questions: Sequence[Question]) -> int:
                         "POST",
                         "/api/messages",
                         json={"text": question.question},
-                        headers={"X-CSRF-Token": csrf},
+                        headers={"Accept": "text/event-stream", "X-CSRF-Token": csrf},
                     ) as stream:
                         if stream.status_code != 200:
                             print(

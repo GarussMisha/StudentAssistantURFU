@@ -98,7 +98,7 @@ class Settings(BaseSettings):
     SUPPORT_EMAIL: str = "garussm@gmail.com"
     COOKIE_SECURE: bool = True
     DEBUG: bool = False
-    APP_VERSION: str = "0.1.0"
+    APP_VERSION: str = "dev"
 
 
 @lru_cache

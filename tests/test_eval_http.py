@@ -1,5 +1,7 @@
 """HTTP smoke: вход с CSRF и разбор SSE против развёрнутого сервиса."""
 
+import json
+
 import httpx
 import pytest
 import respx
@@ -56,6 +58,12 @@ async def test_http_smoke_passes_with_login_and_sse():
 
     assert code == EXIT_OK
     assert route.call_count == 5
+    sent = []
+    for call in route.calls:
+        assert call.request.headers["X-CSRF-Token"] == "session"
+        assert call.request.headers["Accept"] == "text/event-stream"
+        sent.append(json.loads(call.request.content)["text"])
+    assert sent == [question.question for question in QUESTIONS[:5]]
 
 
 @pytest.mark.asyncio
@@ -101,6 +109,67 @@ async def test_http_smoke_error_event_returns_two():
 async def test_http_smoke_unreachable_returns_two():
     with respx.mock(base_url=BASE) as router:
         router.get("/auth").mock(side_effect=httpx.ConnectError("down"))
+
+        code = await run_http_smoke(BASE, QUESTIONS)
+
+    assert code == EXIT_INPUT
+
+
+@pytest.mark.asyncio
+async def test_http_smoke_non_200_messages_returns_two():
+    with respx.mock(base_url=BASE) as router:
+        router.get("/auth").mock(
+            return_value=httpx.Response(
+                200,
+                headers={"set-cookie": "csrf_token=anon; Path=/"},
+            )
+        )
+        router.post("/auth/login").mock(
+            return_value=httpx.Response(
+                303,
+                headers={
+                    "set-cookie": "csrf_token=session; Path=/",
+                    "location": "/",
+                },
+            )
+        )
+        router.post("/api/messages").mock(
+            return_value=httpx.Response(503, json={"error": {"code": "llm_busy"}})
+        )
+
+        code = await run_http_smoke(BASE, QUESTIONS)
+
+    assert code == EXIT_INPUT
+
+
+@pytest.mark.asyncio
+async def test_http_smoke_without_done_event_returns_two():
+    with respx.mock(base_url=BASE) as router:
+        router.get("/auth").mock(return_value=httpx.Response(200, text=""))
+        router.post("/auth/login").mock(
+            return_value=httpx.Response(303, headers={"set-cookie": "csrf_token=session; Path=/"})
+        )
+        router.post("/api/messages").mock(
+            return_value=httpx.Response(
+                200,
+                text='event: meta\ndata: {"chat_id": 1}\n\n'
+                'event: delta\ndata: {"text": "Ответ"}\n\n',
+            )
+        )
+
+        code = await run_http_smoke(BASE, QUESTIONS)
+
+    assert code == EXIT_INPUT
+
+
+@pytest.mark.asyncio
+async def test_http_smoke_broken_sse_stream_returns_two():
+    with respx.mock(base_url=BASE) as router:
+        router.get("/auth").mock(return_value=httpx.Response(200, text=""))
+        router.post("/auth/login").mock(
+            return_value=httpx.Response(303, headers={"set-cookie": "csrf_token=session; Path=/"})
+        )
+        router.post("/api/messages").mock(side_effect=httpx.ReadError("обрыв SSE"))
 
         code = await run_http_smoke(BASE, QUESTIONS)
 

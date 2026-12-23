@@ -18,11 +18,13 @@ VERSION="$(git rev-parse --short HEAD)"
 export APP_VERSION="$VERSION"
 
 echo "==> deploy $VERSION"
-# Закреплённые образы подтягиваем осознанно; офлайн-сервер остаётся на локальных.
-if ! docker compose pull postgres qdrant; then
-  echo "warning: не удалось обновить образы, используются локальные" >&2
+# Все закреплённые образы (включая caddy профиля prod) обязательны:
+# ошибка pull останавливает деплой, чтобы не поднять старую версию.
+if ! docker compose --profile prod pull postgres qdrant caddy; then
+  echo "error: не удалось скачать закреплённые образы" >&2
+  exit 1
 fi
-APP_VERSION="$VERSION" docker compose build --build-arg "APP_VERSION=$VERSION" app
+APP_VERSION="$VERSION" docker compose build --no-cache --build-arg "APP_VERSION=$VERSION" app
 # Миграции падают до up -d: старая версия продолжает работать.
 docker compose run --rm migrate
 docker compose up -d
