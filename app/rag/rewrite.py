@@ -11,7 +11,7 @@ import re
 import structlog
 
 from app.core.config import Settings, get_settings
-from app.rag.history import ChatMessage, truncate
+from app.rag.history import ChatMessage
 from app.rag.llm import LLMClient
 from app.rag.prompts import REWRITE_SYSTEM_PROMPT, build_rewrite_user_prompt
 
@@ -33,7 +33,9 @@ def clean_rewrite(raw: str, question: str, settings: Settings) -> str:
         return question
     if len(cleaned) > REWRITE_LENGTH_FACTOR * max(len(question), 1):
         return question
-    return truncate(cleaned, settings.REWRITE_MAX_CHARS)
+    if len(cleaned) > settings.REWRITE_MAX_CHARS:
+        return question
+    return cleaned
 
 
 class QueryRewriter:

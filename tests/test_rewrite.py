@@ -100,12 +100,11 @@ def test_clean_rewrite_strips_quotes_and_prefix():
     assert cleaned == "Что такое проект?"
 
 
-def test_clean_rewrite_trims_to_limit():
+def test_clean_rewrite_too_long_falls_back_to_question():
     question = "а" * 200
     cleaned = clean_rewrite("б" * 350, question, _settings(REWRITE_MAX_CHARS=300))
 
-    assert len(cleaned) <= 300
-    assert cleaned.endswith("…")
+    assert cleaned == question
 
 
 def test_clean_rewrite_replaces_newlines_with_spaces():
