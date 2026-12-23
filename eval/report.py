@@ -8,6 +8,7 @@
 
 import argparse
 import json
+import re
 import sys
 from collections import Counter
 from collections.abc import Mapping, Sequence
@@ -59,13 +60,28 @@ def build_parser() -> argparse.ArgumentParser:
 def _latest_run() -> Path:
     if not RUNS_DIR.is_dir():
         raise ReportError("нет ни одного прогона в eval/runs/")
-    candidates = sorted(
-        (path for path in RUNS_DIR.iterdir() if (path / "answers.json").is_file()),
-        key=lambda path: path.name,
-    )
+    candidates: list[Path] = []
+    for path in RUNS_DIR.iterdir():
+        answers = path / "answers.json"
+        if not answers.is_file():
+            continue
+        try:
+            data = json.loads(answers.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        main = data.get("main")
+        repeat = data.get("repeat_index")
+        if main is False or (repeat is not None and repeat != 0):
+            continue
+        candidates.append(path)
     if not candidates:
         raise ReportError("нет ни одного прогона в eval/runs/")
-    return candidates[-1]
+    return max(
+        candidates,
+        key=lambda path: tuple(int(part) for part in re.findall(r"\d+", path.name)),
+    )
 
 
 def load_run(run: str) -> Path:
@@ -175,6 +191,7 @@ def apply_multi_scores(
         score = scores[str(record["id"])]
         item["score"] = score["value"]
         item["comment"] = score["comment"]
+        item["citation_semantic_miss"] = score["citation_semantic_miss"]
         item["passed"] = bool(all(record["checks"].values()) and score["value"] == 2)
         scored.append(item)
     return scored

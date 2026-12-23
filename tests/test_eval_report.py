@@ -81,8 +81,14 @@ def _multi() -> dict:
 def _scores(value: int = 2) -> dict:
     return {
         "scores": {
-            **{f"g{index:02d}": {"value": value, "comment": ""} for index in range(20)},
-            **{f"u{index:02d}": {"value": value, "comment": ""} for index in range(20)},
+            **{
+                f"g{index:02d}": {"value": value, "comment": ""}
+                for index in range(20)
+            },
+            **{
+                f"u{index:02d}": {"value": value, "comment": ""}
+                for index in range(20)
+            },
         },
         "multi_turn_scores": {
             f"mt{index:02d}": {"value": value, "comment": ""} for index in range(1, 6)
@@ -175,3 +181,43 @@ def test_report_marks_incomparable_after_model_change(run_dir):
     report_module.main(["--run", run_dir.name])
 
     assert "несравним" in path.read_text("utf-8")
+
+
+def test_latest_run_ignores_repeats_and_uses_numeric_suffix(run_dir):
+    runs = run_dir.parent
+    main_2 = runs / "2026-12-05_1200_2"
+    main_2.mkdir()
+    answers = _answers()
+    answers["main"] = True
+    (main_2 / "answers.json").write_text(
+        json.dumps(answers, ensure_ascii=False), encoding="utf-8"
+    )
+    repeat = runs / "2026-12-05_1200_3"
+    repeat.mkdir()
+    repeat_answers = _answers()
+    repeat_answers["main"] = False
+    repeat_answers["repeat_index"] = 1
+    (repeat / "answers.json").write_text(
+        json.dumps(repeat_answers, ensure_ascii=False), encoding="utf-8"
+    )
+    # Старый формат без main/repeat_index допустим и тоже участвует в выборе.
+    # Старый формат без main/repeat_index допустим и тоже участвует в выборе.
+    legacy = runs / "2026-12-05_1300" / "answers.json"
+    legacy.parent.mkdir()
+    legacy.write_text(json.dumps(_answers(), ensure_ascii=False), encoding="utf-8")
+
+    assert report_module._latest_run() == runs / "2026-12-05_1300"
+
+
+def test_multi_turn_citation_semantic_miss_is_saved(run_dir):
+    scores = _scores()
+    scores["multi_turn_scores"]["mt02"]["citation_semantic_miss"] = True
+    _write_scores(run_dir, scores)
+
+    code = report_module.main(["--run", run_dir.name])
+
+    assert code == report_module.EXIT_OK
+    data = json.loads((run_dir / "report.json").read_text("utf-8"))
+    assert data["citation_semantic_miss"] == ["mt02"]
+    multi = {item["id"]: item for item in data["multi_turn"]}
+    assert multi["mt02"]["citation_semantic_miss"] is True
