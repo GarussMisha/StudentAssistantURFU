@@ -9,6 +9,7 @@
 import asyncio
 import re
 from collections.abc import AsyncIterator, Callable, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from time import perf_counter
 from typing import Literal, Protocol
@@ -48,6 +49,7 @@ REFUSAL_TEMPLATES = (
 MAX_ATTEMPTS = 2
 SENTINEL_FOLD = SENTINEL.casefold()
 _SENTINEL_RE = re.compile(re.escape(SENTINEL), re.IGNORECASE)
+_STOPPED = object()
 
 
 class RetrievalProvider(Protocol):
@@ -706,19 +708,23 @@ class RagService:
         *,
         system: str,
         user: str,
+        cancel: Callable[[], bool] | None = None,
     ) -> AsyncIterator[LLMPiece]:
-        """Поток LLM с таймаутом первого токена."""
+        """Поток LLM с таймаутом первого токена и реакцией на остановку."""
+        if self._cancelled(cancel):
+            return
         iterator = self.llm.stream(system=system, user=user).__aiter__()
         try:
             try:
-                async with asyncio.timeout(self.settings.LLM_FIRST_TOKEN_TIMEOUT_SECONDS):
-                    first = await anext(iterator)
-            except StopAsyncIteration:
-                return
+                first = await self._wait_first_piece(iterator, cancel)
             except TimeoutError as exc:
                 raise LLMError("LLM не прислала первый токен вовремя") from exc
+            if first is _STOPPED:
+                return
             yield first
             async for piece in iterator:
+                if self._cancelled(cancel):
+                    return
                 yield piece
         finally:
             aclose = getattr(iterator, "aclose", None)
@@ -727,6 +733,44 @@ class RagService:
                     await aclose()
                 except Exception:  # ресурс не должен маскировать ошибку
                     logger.warning("llm_stream_close_failed", exc_info=True)
+
+    async def _wait_first_piece(
+        self,
+        iterator: AsyncIterator[LLMPiece],
+        cancel: Callable[[], bool] | None,
+    ) -> object:
+        """Дождаться первого фрагмента, прерывая ожидание по таймауту или stop."""
+        timeout = self.settings.LLM_FIRST_TOKEN_TIMEOUT_SECONDS
+        if cancel is None:
+            try:
+                async with asyncio.timeout(timeout):
+                    return await anext(iterator)
+            except StopAsyncIteration:
+                return _STOPPED
+
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        next_piece = asyncio.create_task(anext(iterator))
+        try:
+            while True:
+                if self._cancelled(cancel):
+                    return _STOPPED
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    raise TimeoutError
+                done, _ = await asyncio.wait(
+                    {next_piece}, timeout=min(0.05, remaining)
+                )
+                if next_piece in done:
+                    try:
+                        return next_piece.result()
+                    except StopAsyncIteration:
+                        return _STOPPED
+        finally:
+            if not next_piece.done():
+                next_piece.cancel()
+                with suppress(asyncio.CancelledError):
+                    await next_piece
 
     async def _grounded_stream(
         self,
@@ -748,7 +792,9 @@ class RagService:
         sentinel = _SentinelStream()
         user = build_grounded_user_prompt(question, prepared.chunks, prepared.history)
 
-        async for piece in self._stream_llm(system=GROUNDED_SYSTEM_PROMPT, user=user):
+        async for piece in self._stream_llm(
+            system=GROUNDED_SYSTEM_PROMPT, user=user, cancel=cancel
+        ):
             if self._cancelled(cancel):
                 state.stopped = True
                 break
@@ -760,6 +806,8 @@ class RagService:
                     state.emitted += out
                     yield RagDelta(out)
 
+        if self._cancelled(cancel):
+            state.stopped = True
         if not state.stopped:
             out = sentinel.feed("", final=True)
             if out:
@@ -779,7 +827,9 @@ class RagService:
         buffer = ""
         first_line_done = False
 
-        async for piece in self._stream_llm(system=UNGROUNDED_SYSTEM_PROMPT, user=user):
+        async for piece in self._stream_llm(
+            system=UNGROUNDED_SYSTEM_PROMPT, user=user, cancel=cancel
+        ):
             if self._cancelled(cancel):
                 state.stopped = True
                 break
@@ -801,6 +851,8 @@ class RagService:
                 state.emitted += piece.text
                 yield RagDelta(piece.text)
 
+        if self._cancelled(cancel):
+            state.stopped = True
         if not state.stopped and not first_line_done:
             text = ensure_warning(buffer)
             state.emitted = text

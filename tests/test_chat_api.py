@@ -234,6 +234,75 @@ async def test_generation_in_progress_returns_409(db):
 
 
 @requires_db
+async def test_unknown_chat_with_active_stream_returns_404(db):
+    registry = StreamRegistry()
+    foreign_handle = registry.start(999)
+    scheduler = LLMScheduler(timeout_seconds=1)
+    app = _app(db, registry, scheduler)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post("/api/messages", json={"chat_id": 999, "text": "Вопрос"})
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "not_found"
+    assert registry.get(999) is foreign_handle
+    assert foreign_handle.stopped is False
+    assert scheduler.active == 0
+
+
+@requires_db
+async def test_chat_deleted_during_generation_sends_terminal_error(db, monkeypatch):
+    from app.api import messages as messages_module
+
+    async with db() as session:
+        turn = await ConversationService(session).create_turn(
+            "Вопрос", None, user_id=db.user.id
+        )
+    chat_id = turn.chat.id
+
+    class DeletingRag:
+        async def ask_stream(self, question, history=None, cancel=None):
+            yield RagDelta("Начало ответа")
+            async with db() as session:
+                chat = await session.get(Chat, chat_id)
+                if chat is not None:
+                    await session.delete(chat)
+                    await session.commit()
+            yield RagCompleted(
+                status="grounded",
+                content_md="Начало ответа",
+                sources=[],
+                meta=AnswerMeta(
+                    attempts=1,
+                    rewrite_used=False,
+                    chunks_in_context=0,
+                    top_score=None,
+                    tokens_in=10,
+                    duration_ms=10,
+                    model="test-llm",
+                ),
+            )
+
+    monkeypatch.setattr(
+        messages_module, "get_rag_service", lambda settings=None: DeletingRag()
+    )
+    registry = StreamRegistry()
+    scheduler = LLMScheduler(timeout_seconds=1)
+    app = _app(db, registry, scheduler)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        events = await _stream(client, {"chat_id": chat_id, "text": "Ещё вопрос"})
+
+    assert events[-1][0] == "error"
+    assert events[-1][1]["code"] == "chat_deleted"
+    assert all(name != "done" for name, _ in events)
+    assert registry.get(chat_id) is None
+    assert scheduler.active == 0
+
+
+@requires_db
 async def test_busy_scheduler_returns_503(db):
     scheduler = LLMScheduler(max_concurrency=1, max_queue=0, timeout_seconds=1)
     ticket = scheduler.admit()
@@ -274,6 +343,31 @@ async def test_stop_is_idempotent_and_saves_partial_text(db):
         message = await session.get(Message, turn.assistant_message.id)
         assert message.status == "stopped"
         assert message.content_md == "Частичный ответ"
+
+
+@requires_db
+async def test_stop_returns_204_when_chat_disappears_during_finish(db, monkeypatch):
+    from app.services.conversations import ChatNotFound
+
+    async with db() as session:
+        turn = await ConversationService(session).create_turn(
+            "Вопрос", None, user_id=db.user.id
+        )
+    registry = StreamRegistry()
+    handle = registry.start(turn.chat.id)
+    handle.message_id = turn.assistant_message.id
+    app = _app(db, registry, LLMScheduler(timeout_seconds=1))
+
+    async def missing_chat(self, *args, **kwargs):
+        raise ChatNotFound("Чат исчез")
+
+    monkeypatch.setattr(ConversationService, "finish_message", missing_chat)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(f"/api/chats/{turn.chat.id}/stop")
+
+    assert response.status_code == 204
 
 
 @requires_db

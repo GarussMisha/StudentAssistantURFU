@@ -20,6 +20,12 @@ from app.rag.history import ChatMessage
 from app.rag.llm import LLMError
 from app.rag.retrieval import RetrievalError
 from app.services.rag_answer import get_rag_service
+from app.services.streams import (
+    LLMScheduler,
+    SchedulerBusy,
+    SchedulerTimeout,
+    get_scheduler,
+)
 
 router = APIRouter(prefix="/api", tags=["ask"])
 
@@ -57,24 +63,46 @@ async def ask(
     request: Request,
     _user: Annotated[object, Depends(get_current_user)],
     _csrf: Annotated[None, Depends(require_csrf)],
+    scheduler: Annotated[LLMScheduler, Depends(get_scheduler)],
 ) -> JSONResponse:
     """Ответ по базе знаний в контексте владельца сессии."""
     history = [ChatMessage(role=item.role, content=item.content) for item in payload.history]
     try:
-        service = get_rag_service()
-        result = await service.ask(payload.text, history or None)
-    except LLMError:
+        ticket = scheduler.admit()
+    except SchedulerBusy:
         return error_response(
             request,
             status_code=503,
-            code="llm_unavailable",
-            message="Сервис генерации временно недоступен",
+            code="llm_busy",
+            message="Все слоты генерации заняты, попробуйте позже",
         )
-    except EmbeddingError, RetrievalError:
-        return error_response(
-            request,
-            status_code=503,
-            code="service_unavailable",
-            message="Поиск по базе знаний временно недоступен",
-        )
+    try:
+        try:
+            await ticket.acquire()
+        except SchedulerTimeout:
+            return error_response(
+                request,
+                status_code=503,
+                code="llm_busy",
+                message="Ожидание генерации истекло, попробуйте ещё раз",
+            )
+        try:
+            service = get_rag_service()
+            result = await service.ask(payload.text, history or None)
+        except LLMError:
+            return error_response(
+                request,
+                status_code=503,
+                code="llm_unavailable",
+                message="Сервис генерации временно недоступен",
+            )
+        except EmbeddingError, RetrievalError:
+            return error_response(
+                request,
+                status_code=503,
+                code="service_unavailable",
+                message="Поиск по базе знаний временно недоступен",
+            )
+    finally:
+        await ticket.release()
     return JSONResponse(content=answer_payload(result))

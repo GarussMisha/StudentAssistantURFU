@@ -5,6 +5,7 @@
 сессии; чужой чат даёт `404 not_found`.
 """
 
+from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -144,13 +145,15 @@ async def stop_generation(
     if handle is not None and not handle.finished:
         handle.stop()
         if handle.message_id is not None:
-            await service.finish_message(
-                handle.message_id,
-                user_id=user.id,
-                content_md=handle.partial_text,
-                status="stopped",
-                sources=[],
-                meta={},
-                reasoning_md=handle.partial_reasoning,
-            )
+            # Чат могли удалить между проверкой владения и сохранением ответа.
+            with suppress(ChatNotFound):
+                await service.finish_message(
+                    handle.message_id,
+                    user_id=user.id,
+                    content_md=handle.partial_text,
+                    status="stopped",
+                    sources=[],
+                    meta={},
+                    reasoning_md=handle.partial_reasoning,
+                )
     return Response(status_code=204)

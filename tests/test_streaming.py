@@ -281,6 +281,31 @@ async def test_stop_before_first_token_skips_llm():
     assert llm.calls == []
 
 
+async def test_stop_while_waiting_first_token_returns_promptly():
+    llm = SlowStreamLLM()
+    stop_event = asyncio.Event()
+    service = _service(
+        [],
+        [[_chunk()]],
+        llm=llm,
+        LLM_FIRST_TOKEN_TIMEOUT_SECONDS=5,
+    )
+
+    async def stop_soon():
+        await asyncio.sleep(0.02)
+        stop_event.set()
+
+    events, _ = await asyncio.wait_for(
+        asyncio.gather(_collect(service, "Вопрос", cancel=stop_event.is_set), stop_soon()),
+        timeout=1,
+    )
+
+    assert llm.calls
+    assert events[-1].stopped is True
+    assert events[-1].status == "stopped"
+    assert events[-1].content_md == ""
+
+
 async def test_first_token_timeout_becomes_llm_error():
     service = _service(
         [],

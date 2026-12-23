@@ -6,6 +6,7 @@ import pytest
 from app.services.streams import (
     LLMScheduler,
     SchedulerBusy,
+    SchedulerStopped,
     SchedulerTimeout,
     StreamInProgress,
     StreamRegistry,
@@ -56,6 +57,39 @@ async def test_waiting_timeout_frees_queue_position():
 
     with pytest.raises(SchedulerTimeout):
         await waiting.acquire()
+
+    assert scheduler.waiting == 0
+    assert scheduler.active == 1
+    await active.release()
+
+
+async def test_waiting_ticket_stops_before_acquire():
+    scheduler = LLMScheduler(max_concurrency=1, max_queue=1, timeout_seconds=1)
+    active = scheduler.admit()
+    waiting = scheduler.admit()
+    stop_event = asyncio.Event()
+    stop_event.set()
+
+    with pytest.raises(SchedulerStopped):
+        await waiting.acquire(stop_event)
+
+    assert scheduler.waiting == 0
+    assert scheduler.active == 1
+    await active.release()
+
+
+async def test_waiting_ticket_stops_during_wait():
+    scheduler = LLMScheduler(max_concurrency=1, max_queue=1, timeout_seconds=5)
+    active = scheduler.admit()
+    waiting = scheduler.admit()
+    stop_event = asyncio.Event()
+
+    async def stop_soon():
+        await asyncio.sleep(0.01)
+        stop_event.set()
+
+    with pytest.raises(SchedulerStopped):
+        await asyncio.gather(waiting.acquire(stop_event), stop_soon())
 
     assert scheduler.waiting == 0
     assert scheduler.active == 1

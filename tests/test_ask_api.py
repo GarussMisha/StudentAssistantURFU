@@ -12,6 +12,7 @@ from app.rag.citations import Source
 from app.rag.embeddings import EmbeddingError
 from app.rag.llm import LLMError
 from app.rag.retrieval import RetrievalError
+from app.services.streams import LLMScheduler, get_scheduler
 from fastapi.testclient import TestClient
 
 
@@ -145,6 +146,30 @@ def test_invalid_text_returns_validation_error(monkeypatch, client, text):
     assert body["error"]["code"] == "validation_error"
     assert body["error"]["details"]["request_id"] == "req-42"
     assert response.headers["X-Request-ID"] == "req-42"
+
+
+def test_scheduler_busy_returns_503(monkeypatch, client):
+    _patch(monkeypatch, FakeService(_result()))
+    scheduler = LLMScheduler(max_concurrency=1, max_queue=0, timeout_seconds=1)
+    scheduler.admit()
+    client.app.dependency_overrides[get_scheduler] = lambda: scheduler
+
+    response = client.post("/api/ask", json={"text": "вопрос"})
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "llm_busy"
+
+
+def test_scheduler_slot_released_after_answer(monkeypatch, client):
+    _patch(monkeypatch, FakeService(_result()))
+    scheduler = LLMScheduler(max_concurrency=1, max_queue=1, timeout_seconds=1)
+    client.app.dependency_overrides[get_scheduler] = lambda: scheduler
+
+    response = client.post("/api/ask", json={"text": "вопрос"})
+
+    assert response.status_code == 200
+    assert scheduler.active == 0
+    assert scheduler.waiting == 0
 
 
 def test_llm_unavailable_returns_503(monkeypatch, client):

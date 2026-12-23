@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 from dataclasses import dataclass, field
 
 from app.core.config import get_settings
@@ -19,6 +20,10 @@ class SchedulerBusy(Exception):
 
 class SchedulerTimeout(Exception):
     """Ожидание слота истекло."""
+
+
+class SchedulerStopped(Exception):
+    """Ожидание слота прервано остановкой генерации."""
 
 
 class StreamInProgress(Exception):
@@ -36,21 +41,57 @@ class SchedulerTicket:
     def acquired(self) -> bool:
         return self._state == "active"
 
-    async def acquire(self) -> None:
-        """Дождаться слота; таймаут превращается в `SchedulerTimeout`."""
+    async def acquire(self, stop_event: asyncio.Event | None = None) -> None:
+        """Дождаться слота; таймаут и остановка прерывают ожидание.
+
+        Если передан `stop_event` и он сработал до получения слота, место в
+        очереди освобождается, а ожидание завершается `SchedulerStopped`.
+        """
         if self._state == "active":
             return
         if self._state != "waiting":
             raise RuntimeError("билет уже освобождён")
+        if stop_event is not None and stop_event.is_set():
+            self._state = "released"
+            self._scheduler._waiting -= 1
+            raise SchedulerStopped("ожидание слота LLM остановлено")
+
         try:
-            await self._scheduler._acquire_slot()
+            if stop_event is None:
+                await self._scheduler._acquire_slot()
+            else:
+                await self._acquire_or_stop(stop_event)
         except TimeoutError as exc:
             self._state = "released"
             raise SchedulerTimeout("ожидание слота LLM истекло") from exc
+        except SchedulerStopped:
+            self._state = "released"
+            raise
         except BaseException:
             self._state = "released"
             raise
         self._state = "active"
+
+    async def _acquire_or_stop(self, stop_event: asyncio.Event) -> None:
+        acquire = asyncio.create_task(self._scheduler._acquire_slot())
+        stopped = asyncio.create_task(stop_event.wait())
+        try:
+            done, _ = await asyncio.wait(
+                {acquire, stopped}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if acquire in done:
+                await acquire
+                return
+            acquire.cancel()
+            with suppress(asyncio.CancelledError):
+                await acquire
+            raise SchedulerStopped("ожидание слота LLM остановлено")
+        finally:
+            for task in (acquire, stopped):
+                if not task.done():
+                    task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await task
 
     async def release(self) -> None:
         """Освободить слот или место в очереди; повторный вызов безопасен."""
@@ -113,7 +154,7 @@ class LLMScheduler:
     async def _release_slot(self) -> None:
         async with self._condition:
             self._active = max(0, self._active - 1)
-            self._condition.notify()
+            self._condition.notify_all()
 
 
 @dataclass

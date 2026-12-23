@@ -23,7 +23,7 @@ from app.api.deps import get_current_user, require_csrf
 from app.api.errors import error_response
 from app.db.models import User
 from app.db.session import get_session, get_session_factory
-from app.rag.answer import RagCompleted, RagDelta, RagReasoningDelta
+from app.rag.answer import AnswerMeta, RagCompleted, RagDelta, RagReasoningDelta
 from app.rag.embeddings import EmbeddingError
 from app.rag.llm import LLMError
 from app.rag.retrieval import RetrievalError
@@ -42,6 +42,7 @@ from app.services.ratings import (
 from app.services.streams import (
     LLMScheduler,
     SchedulerBusy,
+    SchedulerStopped,
     SchedulerTimeout,
     StreamHandle,
     StreamInProgress,
@@ -174,6 +175,10 @@ async def create_message(
     handle: StreamHandle | None = None
     try:
         if payload.chat_id is not None:
+            # Сначала проверяем владение: чужой/несуществующий чат — 404,
+            # даже если в реестре для его id уже висит чужой стрим.
+            async with factory() as session:
+                await ConversationService(session, settings).get_chat(payload.chat_id, user.id)
             handle = registry.start(payload.chat_id)
         async with factory() as session:
             service = ConversationService(session, settings)
@@ -230,7 +235,23 @@ async def create_message(
         final: RagCompleted | None = None
         try:
             try:
-                await ticket.acquire()
+                await ticket.acquire(handle.stop_event)
+            except SchedulerStopped:
+                final = RagCompleted(
+                    status="stopped",
+                    content_md=handle.partial_text,
+                    sources=[],
+                    meta=AnswerMeta(
+                        attempts=0,
+                        rewrite_used=False,
+                        chunks_in_context=0,
+                        top_score=None,
+                        tokens_in=0,
+                        duration_ms=0,
+                        model=settings.LLM_MODEL,
+                    ),
+                    stopped=True,
+                )
             except SchedulerTimeout:
                 await queue.put(
                     _error_event(
@@ -241,71 +262,72 @@ async def create_message(
                 )
                 return
 
-            try:
-                rag = get_rag_service(settings)
-                async with factory() as session:
-                    service = ConversationService(session, settings)
-                    history = await service.load_history(chat_id, before_seq=user_seq)
-                async for event in rag.ask_stream(
-                    question,
-                    history,
-                    cancel=lambda: handle.stopped,
-                ):
-                    if isinstance(event, RagDelta):
-                        handle.partial_text += event.text
-                        await queue.put(sse_event("delta", {"text": event.text}))
-                    elif isinstance(event, RagReasoningDelta):
-                        handle.partial_reasoning += event.text
-                        await queue.put(sse_event("reasoning", {"text": event.text}))
-                    elif isinstance(event, RagCompleted):
-                        final = event
-            except LLMError:
-                logger.warning(
-                    "chat_generation_failed",
-                    chat_id=chat_id,
-                    message_id=assistant_message_id,
-                    code="llm_unavailable",
-                )
-                await queue.put(
-                    _error_event(
-                        "llm_unavailable",
-                        "Сервис генерации временно недоступен",
-                        retryable=True,
+            if final is None:
+                try:
+                    rag = get_rag_service(settings)
+                    async with factory() as session:
+                        service = ConversationService(session, settings)
+                        history = await service.load_history(chat_id, before_seq=user_seq)
+                    async for event in rag.ask_stream(
+                        question,
+                        history,
+                        cancel=lambda: handle.stopped,
+                    ):
+                        if isinstance(event, RagDelta):
+                            handle.partial_text += event.text
+                            await queue.put(sse_event("delta", {"text": event.text}))
+                        elif isinstance(event, RagReasoningDelta):
+                            handle.partial_reasoning += event.text
+                            await queue.put(sse_event("reasoning", {"text": event.text}))
+                        elif isinstance(event, RagCompleted):
+                            final = event
+                except LLMError:
+                    logger.warning(
+                        "chat_generation_failed",
+                        chat_id=chat_id,
+                        message_id=assistant_message_id,
+                        code="llm_unavailable",
                     )
-                )
-                return
-            except EmbeddingError, RetrievalError:
-                logger.warning(
-                    "chat_generation_failed",
-                    chat_id=chat_id,
-                    message_id=assistant_message_id,
-                    code="service_unavailable",
-                )
-                await queue.put(
-                    _error_event(
-                        "service_unavailable",
-                        "Поиск по базе знаний временно недоступен",
-                        retryable=True,
+                    await queue.put(
+                        _error_event(
+                            "llm_unavailable",
+                            "Сервис генерации временно недоступен",
+                            retryable=True,
+                        )
                     )
-                )
-                return
-            except asyncio.CancelledError:
-                raise
-            except Exception:  # поток не должен падать без события
-                logger.exception(
-                    "chat_generation_failed",
-                    chat_id=chat_id,
-                    message_id=assistant_message_id,
-                    code="internal_error",
-                )
-                await queue.put(
-                    _error_event(
-                        "internal_error",
-                        "Внутренняя ошибка сервера",
-                        retryable=False,
+                    return
+                except EmbeddingError, RetrievalError:
+                    logger.warning(
+                        "chat_generation_failed",
+                        chat_id=chat_id,
+                        message_id=assistant_message_id,
+                        code="service_unavailable",
                     )
-                )
-                return
+                    await queue.put(
+                        _error_event(
+                            "service_unavailable",
+                            "Поиск по базе знаний временно недоступен",
+                            retryable=True,
+                        )
+                    )
+                    return
+                except asyncio.CancelledError:
+                    raise
+                except Exception:  # поток не должен падать без события
+                    logger.exception(
+                        "chat_generation_failed",
+                        chat_id=chat_id,
+                        message_id=assistant_message_id,
+                        code="internal_error",
+                    )
+                    await queue.put(
+                        _error_event(
+                            "internal_error",
+                            "Внутренняя ошибка сервера",
+                            retryable=False,
+                        )
+                    )
+                    return
 
             if final is None:
                 await queue.put(
@@ -331,7 +353,15 @@ async def create_message(
                         reasoning_md=handle.partial_reasoning or None,
                     )
             except ChatNotFound:
-                # Чат удалён во время генерации — это не ошибка сохранения.
+                # Чат удалён во время генерации: клиент всё равно должен
+                # получить терминальное событие, иначе останется в ожидании.
+                await queue.put(
+                    _error_event(
+                        "chat_deleted",
+                        "Чат был удалён во время генерации",
+                        retryable=False,
+                    )
+                )
                 return
             except Exception:  # не теряем терминальное событие
                 logger.exception(
