@@ -489,8 +489,7 @@ body.drawer-open { overflow: hidden; }
   .sidebar.collapsed .brand,
   .sidebar.collapsed .new-chat,
   .sidebar.collapsed .chat-list,
-  .sidebar.collapsed .sidebar-foot,
-  .sidebar.collapsed .theme-toggle { display: none; }
+  .sidebar.collapsed .sidebar-foot { display: none; }
   .sidebar.collapsed .sidebar-head { justify-content: center; }
   .sidebar.collapsed .sidebar-actions { flex-direction: column; gap: 6px; }
   .app { padding-left: var(--sidebar); transition: padding-left 180ms ease; }
@@ -501,6 +500,7 @@ body.drawer-open { overflow: hidden; }
 }
 
 @media (max-width: 768px) {
+  #menu-collapse { display: none; }
   .chat-main { padding: 0 10px; }
   .msg { max-width: 97%; }
   .msg.assistant { max-width: 100%; }

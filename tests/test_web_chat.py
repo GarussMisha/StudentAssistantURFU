@@ -89,7 +89,8 @@ def test_static_assets_are_served():
 
     assert css.status_code == 200
     assert css.headers["content-type"].startswith("text/css")
-    assert ".sidebar.collapsed .theme-toggle" in css.text
+    assert ".sidebar.collapsed .theme-toggle" not in css.text
+    assert "#menu-collapse { display: none; }" in css.text
     assert ".scroll-indicator {" in css.text
     assert "scrollbar-width: none" in css.text
     indicator_rule = css.text.split(".scroll-indicator {", 1)[1].split("}", 1)[0]
@@ -173,13 +174,46 @@ def test_chat_js_limit_notice_survives_rerender_and_stop_guard():
 
     # Защита от повторного клика «стоп»: пока идёт запрос остановки,
     # второй клик игнорируется (один POST /stop, одна пометка); флаг
-    # ставится и сбрасывается на всех выходах, аборт — только своего стрима.
+    # сбрасывается в finally, аборт — только своего стрима. После await
+    # проверяем, что ответ не завершился и state всё ещё наш.
     stop_fn = script.split("async function stopGeneration()", 1)[1]
     stop_fn = stop_fn.split("function submit", 1)[0]
     assert "if (!state.busy || state.stopping) return;" in stop_fn
     assert "state.stopping = true;" in stop_fn
-    assert stop_fn.count("state.stopping = false;") == 2
-    assert stop_fn.rindex("state.stopping = false;") < stop_fn.index(
-        "markAssistantStopped(assistant)"
-    )
+    assert "state.stopping = false;" in stop_fn
+    assert "} finally {" in stop_fn
+    assert "assistant.finished" in stop_fn
+    assert "state.currentAssistant !== assistant" in stop_fn
+    assert "state.metaWaiter" in stop_fn
     assert "state.controller === controller" in stop_fn
+
+
+def test_web_static_handles_expired_session_and_network_errors():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    profile_script = (root / "app" / "web" / "static" / "profile.js").read_text(encoding="utf-8")
+    chat_script = (root / "app" / "web" / "static" / "chat.js").read_text(encoding="utf-8")
+    spec = (root / "openspec" / "specs" / "web-chat" / "spec.md").read_text(encoding="utf-8")
+
+    assert "function redirectToAuth()" in profile_script
+    assert "/auth?next=" in profile_script
+    assert profile_script.count("if (handleUnauthorized(response)) return;") == 2
+    assert "форма не перезагружается" not in spec
+    assert "серверный рендер перерисовывает страницу" in spec
+
+    # Live-ссылки: URL не экранируется повторно, ссылки вынесены в плейсхолдеры.
+    assert "escapeHtml(safeLinkUrl(url))" not in chat_script
+    assert "applyInlineEmphasis(linkText)" in chat_script
+    assert "links.length - 1" in chat_script
+
+    # Сетевые ошибки рейтингов и догрузки истории обрабатываются, кнопка
+    # возвращается в рабочее состояние в finally.
+    assert "Не удалось сохранить оценку. Проверьте соединение" in chat_script
+    assert "Не удалось загрузить историю. Проверьте соединение" in chat_script
+    assert "state.historyButton.disabled = true" in chat_script
+    assert "state.historyButton.disabled = false" in chat_script
+
+    # CRLF нормализуется в накопительном буфере, а не в отдельном чанке.
+    assert "buffer = (buffer + decoder.decode(value, { stream: true }))" in chat_script
+    assert "buffer = (buffer + decoder.decode()).replace(" in chat_script

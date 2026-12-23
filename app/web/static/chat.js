@@ -9,6 +9,7 @@
     limitReached: false,
     stopping: false,
     controller: null,
+    metaWaiter: null,
     currentQuestion: "",
     currentAssistant: null,
     currentSources: [],
@@ -378,23 +379,35 @@
     return /^(https?:\/\/|mailto:)/i.test(trimmed) ? trimmed : "#";
   }
 
-  function inlineMarkdown(escaped) {
-    // Инлайн-код защищаем плейсхолдерами, чтобы разметка не срабатывала внутри него.
-    const codeSpans = [];
-    let text = escaped.replaceAll(/`([^`]+)`/g, (_match, code) => {
-      codeSpans.push(code);
-      return `\u0000${codeSpans.length - 1}\u0000`;
-    });
-    text = text
-      .replaceAll(
-        /\[([^\]]+)\]\(([^)\s]+)\)/g,
-        (_match, linkText, url) =>
-          `<a href="${escapeHtml(safeLinkUrl(url))}" rel="noopener noreferrer">${linkText}</a>`,
-      )
+  function applyInlineEmphasis(text) {
+    return text
       .replaceAll(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
       .replaceAll(/__([^_]+)__/g, "<strong>$1</strong>")
       .replaceAll(/\*([^*\n]+)\*/g, "<em>$1</em>")
       .replaceAll(/~~([^~]+)~~/g, "<del>$1</del>");
+  }
+
+  function inlineMarkdown(escaped) {
+    // Инлайн-код и ссылки защищаем плейсхолдерами, чтобы разметка не
+    // срабатывала внутри них. Ссылка уже пришла из escapeHtml, поэтому URL
+    // повторно не экранируем (иначе `&` превращается в `&amp;amp;`).
+    const codeSpans = [];
+    const links = [];
+    let text = escaped.replaceAll(/`([^`]+)`/g, (_match, code) => {
+      codeSpans.push(code);
+      return `\u0000${codeSpans.length - 1}\u0000`;
+    });
+    text = text.replaceAll(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_match, linkText, url) => {
+      links.push(
+        `<a href="${safeLinkUrl(url)}" rel="noopener noreferrer">${applyInlineEmphasis(linkText)}</a>`,
+      );
+      return `\u0001${links.length - 1}\u0001`;
+    });
+    text = applyInlineEmphasis(text);
+    text = text.replaceAll(
+      /\u0001(\d+)\u0001/g,
+      (_match, index) => links[Number(index)],
+    );
     return text.replaceAll(
       /\u0000(\d+)\u0000/g,
       (_match, index) => `<code>${codeSpans[Number(index)]}</code>`,
@@ -851,22 +864,27 @@
     }
 
     async function send(value, comment) {
-      const response = await fetch(`/api/messages/${message.id}/rating`, {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          "X-CSRF-Token": csrfToken(),
-        },
-        body: JSON.stringify({ value, comment }),
-        credentials: "same-origin",
-      });
-      if (handleUnauthorized(response)) return null;
-      if (!response.ok) {
-        const error = await readJsonError(response);
-        showToast(error.message);
+      try {
+        const response = await fetch(`/api/messages/${message.id}/rating`, {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+            "X-CSRF-Token": csrfToken(),
+          },
+          body: JSON.stringify({ value, comment }),
+          credentials: "same-origin",
+        });
+        if (handleUnauthorized(response)) return null;
+        if (!response.ok) {
+          const error = await readJsonError(response);
+          showToast(error.message);
+          return null;
+        }
+        return await response.json();
+      } catch (_) {
+        showToast("Не удалось сохранить оценку. Проверьте соединение");
         return null;
       }
-      return response.json();
     }
 
     async function choose(value) {
@@ -1021,6 +1039,7 @@
     if (state.oldestSeq == null) return;
     const token = state.loadToken;
     state.historyLoading = true;
+    if (state.historyButton) state.historyButton.disabled = true;
     const root = scrollRoot();
     const heightBefore = root.scrollHeight;
     const topBefore = root.scrollTop;
@@ -1049,9 +1068,16 @@
       updateHistoryButton();
     } catch (error) {
       if (token !== state.loadToken) return;
-      if (error instanceof HttpError) showToast(error.message);
+      showToast(
+        error instanceof HttpError
+          ? error.message
+          : "Не удалось загрузить историю. Проверьте соединение",
+      );
     } finally {
-      state.historyLoading = false;
+      if (token === state.loadToken) {
+        state.historyLoading = false;
+        if (state.historyButton) state.historyButton.disabled = false;
+      }
     }
   }
 
@@ -1133,13 +1159,14 @@
   }
 
   function markAssistantStopped(assistant) {
-    if (!assistant) return;
+    if (!assistant || assistant.finished || !assistant.wrap.isConnected) return;
     assistant.typing?.remove();
     assistant.wrap.classList.remove("streaming");
     const note = document.createElement("div");
     note.className = "status-note";
     note.textContent = "Ответ остановлен";
     assistant.wrap.append(note);
+    assistant.finished = true;
   }
 
   function finishAssistant(assistant, data) {
@@ -1162,6 +1189,7 @@
       status: data.status,
       rating: null,
     });
+    assistant.finished = true;
     scrollToBottom();
   }
 
@@ -1192,6 +1220,10 @@
     let gotDone = false;
     let metaReceived = false;
     let streamError = null;
+    let resolveMeta;
+    state.metaWaiter = new Promise((resolve) => {
+      resolveMeta = resolve;
+    });
 
     try {
       const response = await fetch("/api/messages", {
@@ -1217,6 +1249,7 @@
           state.chatId = data.chat_id;
           assistant.wrap.dataset.messageId = String(data.message_id);
           els.heading.textContent = data.chat_title || els.heading.textContent;
+          resolveMeta();
         },
         delta(data) {
           assistant.rawText += data.text || "";
@@ -1285,6 +1318,8 @@
         restoreQuestion(text);
       }
     } finally {
+      state.metaWaiter = null;
+      resolveMeta();
       state.controller = null;
       setBusy(false);
       await loadChats();
@@ -1296,31 +1331,44 @@
     // не снят, и второй клик слал бы второй POST /stop и дубль пометки.
     if (!state.busy || state.stopping) return;
     state.stopping = true;
-    const chatId = state.chatId;
     const assistant = state.currentAssistant;
     const controller = state.controller;
-    if (chatId) {
-      try {
-        const response = await fetch(`/api/chats/${chatId}/stop`, {
-          method: "POST",
-          headers: { "X-CSRF-Token": csrfToken() },
-          credentials: "same-origin",
-        });
-        if (handleUnauthorized(response)) {
-          state.stopping = false;
-          return;
-        }
-      } catch (_) {
-        showToast("Не удалось отправить остановку");
+    let chatId = state.chatId;
+    try {
+      // Стоп до прихода meta: ждём chat_id из первого SSE-события, чтобы
+      // отправить серверу POST /stop, а не только оборвать поток.
+      if (!chatId && state.metaWaiter && assistant && !assistant.finished) {
+        await Promise.race([
+          state.metaWaiter,
+          new Promise((resolve) => window.setTimeout(resolve, 1000)),
+        ]);
+        chatId = state.chatId;
       }
+      if (!assistant || state.currentAssistant !== assistant || assistant.finished) return;
+      if (chatId) {
+        try {
+          const response = await fetch(`/api/chats/${chatId}/stop`, {
+            method: "POST",
+            headers: { "X-CSRF-Token": csrfToken() },
+            credentials: "same-origin",
+          });
+          if (handleUnauthorized(response)) return;
+        } catch (_) {
+          showToast("Не удалось отправить остановку");
+        }
+      }
+      // Пока ждали сеть, ответ мог завершиться (done) или начаться новый
+      // запрос: не помечаем завершённый ответ и не затираем чужой state.
+      if (state.currentAssistant !== assistant || assistant.finished) return;
+      markAssistantStopped(assistant);
+      state.currentAssistant = null;
+      // Абортим только свой стрим: если done пришёл во время await fetch и уже
+      // начался новый генерирование, state.controller принадлежит ему.
+      if (controller && state.controller === controller) controller.abort();
+      setBusy(false);
+    } finally {
+      state.stopping = false;
     }
-    state.stopping = false;
-    markAssistantStopped(assistant);
-    state.currentAssistant = null;
-    // Абортим только свой стрим: если done пришёл во время await fetch и уже
-    // начался новый генерирование, state.controller принадлежит ему.
-    if (controller && state.controller === controller) controller.abort();
-    setBusy(false);
     await loadChats();
     if (chatId) {
       window.setTimeout(() => {
@@ -1366,14 +1414,14 @@
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
-      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+      buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, "\n");
       let index;
       while ((index = buffer.indexOf("\n\n")) >= 0) {
         dispatch(buffer.slice(0, index));
         buffer = buffer.slice(index + 2);
       }
     }
-    buffer += decoder.decode();
+    buffer = (buffer + decoder.decode()).replace(/\r\n/g, "\n");
     if (buffer.trim()) dispatch(buffer);
   }
 

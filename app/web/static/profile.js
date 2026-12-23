@@ -19,6 +19,19 @@
     return $('meta[name="csrf-token"]')?.content || "";
   }
 
+  function redirectToAuth() {
+    const next = `${window.location.pathname}${window.location.search}`;
+    window.location.href = `/auth?next=${encodeURIComponent(next)}`;
+  }
+
+  function handleUnauthorized(response) {
+    if (response.status === 401) {
+      redirectToAuth();
+      return true;
+    }
+    return false;
+  }
+
   let lastFocused = null;
 
   function openModal(id) {
@@ -84,6 +97,7 @@
         body: JSON.stringify(payload),
         credentials: "same-origin",
       });
+      if (handleUnauthorized(response)) return;
       if (response.ok) {
         const data = await response.json();
         const meta = $('meta[name="csrf-token"]');
@@ -118,6 +132,7 @@
         body: JSON.stringify({ confirm: true }),
         credentials: "same-origin",
       });
+      if (handleUnauthorized(response)) return;
       if (!response.ok) {
         const error = await readError(response);
         showToast(error.message || "Не удалось удалить историю");
