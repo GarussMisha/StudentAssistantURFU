@@ -229,8 +229,18 @@ def _split_text(text: str, params: ChunkParams) -> list[str]:
     while len(remaining) > params.maximum:
         cut = remaining.rfind(" ", params.target, params.maximum)
         if cut == -1:
+            # В окне [target, maximum) пробела нет: либо длинное слово, либо
+            # слово, которое целиком не помещается в текущий чанк.
             cut = remaining.rfind(" ", 0, params.maximum)
-        if cut == -1:
+            word_too_long = False
+            if cut != -1:
+                next_space = remaining.find(" ", cut + 1)
+                word_end = next_space if next_space != -1 else len(remaining)
+                word_too_long = word_end - (cut + 1) > params.maximum
+            if cut <= 0 or word_too_long:
+                logger.warning("word_too_long", max_chars=params.maximum)
+                cut = params.maximum
+        if cut <= 0:
             logger.warning("word_too_long", max_chars=params.maximum)
             cut = params.maximum
 
@@ -239,10 +249,11 @@ def _split_text(text: str, params: ChunkParams) -> list[str]:
             chunks.append(chunk)
 
         tail = overlap_tail(remaining[:cut], params.overlap)
-        if not tail:
-            remaining = remaining[cut:].lstrip("\n")
-        else:
-            remaining = remaining[cut - len(tail) :].lstrip("\n")
+        next_start = cut - len(tail) if tail else cut
+        if next_start <= 0:
+            # Перекрытие не должно поглощать весь срез: иначе цикл не сдвинется.
+            next_start = cut
+        remaining = remaining[next_start:].lstrip("\n")
 
     final = remaining.strip("\n")
     if final.strip():
@@ -330,7 +341,8 @@ def _chunks_for_section(section: Section, title: str, params: ChunkParams) -> li
         and len(pieces[-1][0].strip()) < params.minimum
     ):
         merged = f"{pieces[-2][0].rstrip()}\n\n{pieces[-1][0].lstrip()}"
-        pieces[-2:] = [(merged, False)]
+        if len(merged) <= params.maximum:
+            pieces[-2:] = [(merged, False)]
 
     return [Chunk(heading_path=heading_path, text=piece.strip()) for piece, _atomic in pieces]
 

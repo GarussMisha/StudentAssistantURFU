@@ -117,6 +117,16 @@ def test_pathologically_long_word_is_cut_with_warning(caplog):
     assert any("word_too_long" in record.getMessage() for record in caplog.records)
 
 
+def test_word_after_short_prefix_does_not_loop(caplog):
+    text = "см. " + "x" * 1000
+
+    chunks = _split_text(text, PARAMS)
+
+    assert chunks
+    assert all(len(chunk) <= 900 for chunk in chunks)
+    assert any("word_too_long" in record.getMessage() for record in caplog.records)
+
+
 def test_short_section_without_previous_chunk_is_kept():
     markdown = "# Короткий\n\nСовсем немного текста.\n"
 
@@ -126,16 +136,17 @@ def test_short_section_without_previous_chunk_is_kept():
     assert len(chunks[0].text) < PARAMS.minimum
 
 
-def test_short_trailing_chunk_is_glued_to_previous():
-    # Разрез почти у верхней границы: остаток с перекрытием короче минимума.
+def test_short_trailing_chunk_does_not_exceed_maximum():
+    # Разрез почти у верхней границы: остаток с перекрытием короче минимума,
+    # но склейка превысила бы максимальный размер чанка.
     text = "a" * 769 + " " + "b" * 129 + " " + "cc"
     section = Section(stack=[(1, "Заголовок")], blocks=[Block("text", text)])
 
     chunks = _chunks_for_section(section, "Заголовок", PARAMS)
 
-    assert len(chunks) == 1
-    assert chunks[0].text.endswith("cc")
-    assert len(chunks[0].text) > PARAMS.maximum
+    assert len(chunks) == 2
+    assert chunks[-1].text.endswith("cc")
+    assert all(len(chunk.text) <= PARAMS.maximum for chunk in chunks)
 
 
 def test_large_table_is_split_with_repeated_thead():
