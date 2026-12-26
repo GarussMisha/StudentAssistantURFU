@@ -34,7 +34,7 @@ os.environ.update(
         "EMBEDDING_MODEL": "test-embedding",
         "KB_DATA_DIR": str(ROOT / "data" / "kb"),
         "DEBUG": "false",
-        "APP_VERSION": "0.1.0",
+        "APP_VERSION": "1.0.0",
     }
 )
 

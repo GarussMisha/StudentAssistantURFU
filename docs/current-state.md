@@ -25,6 +25,12 @@ Markdown ответов; SSE-событие `reasoning`, `Message.reasoning_md`,
 `raw.zip` на Яндекс.Диске, dot-файлы не считаются лишними при индексации,
 2026-12-22) — их дельты слиты в `openspec/specs/`.
 
+## 2026-12-26 — версия продукта 1.0.0
+
+Версия проекта поднята с `0.1.0` до `1.0.0`: `pyproject.toml`, `uv.lock`, тестовое
+окружение (`tests/conftest.py`) и локальный `APP_VERSION` в `.env` (отображается
+на сайте в футере чата и в `/health`).
+
 ## 2026-12-26 — удаление одного чата (`add-chat-delete`)
 
 **Бэкенд.** `ConversationService.delete_chat(chat_id, user_id, *, on_chat=None)`:
