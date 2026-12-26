@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 import pytest
 from app.api.deps import AuthContext
+from app.core.config import get_settings
 from app.db.models import User, UserSession
 from app.services.auth import (
     AuthService,
@@ -43,7 +44,7 @@ async def test_register_creates_user_and_session(db_factory):
 
         assert user.email == "student@urfu.ru"
         assert user.password_hash.startswith("$argon2id$")
-        assert user.consent_version
+        assert user.consent_version == get_settings().CONSENT_VERSION
         assert user.consent_at <= datetime.now(UTC)
         assert row.user_id == user.id
         assert row.token_hash == hash_token(raw_token)

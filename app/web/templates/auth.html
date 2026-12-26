@@ -60,7 +60,7 @@
         </label>
         <label class="field checkbox-field" for="register-consent">
           <input id="register-consent" name="consent" type="checkbox" value="on" required>
-          <span>Согласен с <button class="link-button inline-link" type="button" data-open-modal="consent-modal">правилами проекта и обработкой ПДн</button></span>
+          <span>Я принимаю <button class="link-button inline-link" type="button" data-open-modal="consent-modal">условия использования сайта</button> и даю <button class="link-button inline-link" type="button" data-open-modal="consent-modal">согласие на обработку персональных данных</button></span>
           {% if active_tab == 'register' and errors.get('consent') %}<span class="field-error">{{ errors['consent'] }}</span>{% endif %}
         </label>
         <button class="primary-button" type="submit">Создать аккаунт</button>
@@ -72,7 +72,7 @@
 <div class="modal-backdrop" id="consent-modal" hidden>
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="consent-modal-title" tabindex="-1">
     <div class="modal-head">
-      <h2 id="consent-modal-title">Правила и обработка ПДн</h2>
+      <h2 id="consent-modal-title">Условия использования и обработка персональных данных</h2>
       <button class="icon-button" type="button" data-close-modal aria-label="Закрыть">✕</button>
     </div>
     <div class="modal-body">

@@ -94,7 +94,7 @@ class Settings(BaseSettings):
     APP_TIMEZONE: str = "Asia/Yekaterinburg"
 
     # ==== Служебное ====
-    CONSENT_VERSION: str = "2026-11-25"
+    CONSENT_VERSION: str = "2026-12-26"
     SUPPORT_EMAIL: str = "garussm@gmail.com"
     COOKIE_SECURE: bool = True
     DEBUG: bool = False

@@ -3,6 +3,7 @@
 
 import httpx
 import pytest
+from app.core.config import get_settings
 from app.db.models import User
 from app.db.session import get_session
 from app.main import create_app
@@ -73,6 +74,14 @@ async def test_auth_page_renders_forms_and_sets_csrf_cookie(db_factory):
     assert "Вход" in response.text
     assert "Регистрация" in response.text
     assert 'name="consent"' in response.text
+    assert "Я принимаю" in response.text
+    assert "условия использования сайта" in response.text
+    assert "согласие на обработку персональных данных" in response.text
+    assert "Условия использования и обработка персональных данных" in response.text
+    assert "Условия использования сайта" in response.text
+    assert "Согласие на обработку персональных данных" in response.text
+    assert "рекламные трекеры и сторонние скрипты не используются" in response.text
+    assert f"Версия правил: {get_settings().CONSENT_VERSION}" in response.text
     assert "Забыли пароль?" in response.text
     assert "garussm@gmail.com" in response.text
     assert 'name="csrf_token"' in response.text
@@ -94,6 +103,7 @@ async def test_register_creates_user_and_redirects(db_factory):
         async with db_factory() as session:
             user = (await session.scalars(select(User))).one()
         assert user.email == "student@urfu.ru"
+        assert user.consent_version == get_settings().CONSENT_VERSION
 
 
 async def test_register_field_errors_are_rendered(db_factory):
