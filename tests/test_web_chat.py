@@ -48,7 +48,11 @@ def test_chat_page_renders_shell(monkeypatch):
     response = client.get("/")
 
     assert response.status_code == 200
-    assert "Чем помочь с проектом?" in response.text
+    assert "Начните диалог" in response.text
+    assert "Задайте вопрос — ассистент ответит по базе знаний и покажет источники." in response.text
+    assert "Чем помочь с проектом?" not in response.text
+    assert 'id="examples"' not in response.text
+    assert "Что такое Scrum" not in response.text
     assert 'id="chat-list"' in response.text
     assert 'href="/static/app.css"' in response.text
     assert 'src="/static/chat.js"' in response.text

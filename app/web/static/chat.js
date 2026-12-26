@@ -1786,13 +1786,6 @@
     window.addEventListener("resize", dismissChatMenu, { passive: true });
 
     els.messages.addEventListener("click", (event) => {
-      const example = event.target.closest(".example");
-      if (example) {
-        els.question.value = example.dataset.question || example.textContent;
-        autosize();
-        els.question.focus();
-        return;
-      }
       const citation = event.target.closest(".citation");
       if (!citation) return;
       const item = document.getElementById(

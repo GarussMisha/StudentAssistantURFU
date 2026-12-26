@@ -314,16 +314,7 @@ body.drawer-open { overflow: hidden; }
   margin-bottom: 12px;
 }
 .start-screen h1 { margin: 0 0 8px; font-size: clamp(24px, 4vw, 34px); }
-.start-lead { margin: 0 auto 22px; color: var(--muted); max-width: 560px; }
-.examples { display: grid; gap: 10px; text-align: left; }
-.example {
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface);
-  color: var(--text);
-}
-.example:hover { border-color: var(--brand); background: var(--brand-soft); }
+.start-lead { margin: 0 auto; color: var(--muted); max-width: 560px; }
 
 .msg { max-width: 92%; }
 .msg.user { align-self: flex-end; }

@@ -252,7 +252,7 @@ async def test_chat_page_requires_session_and_logout_works(db_factory):
         await _register(client)
         page = await client.get("/")
         assert page.status_code == 200
-        assert "Чем помочь с проектом?" in page.text
+        assert "Начните диалог" in page.text
         assert "student@urfu.ru" in page.text
 
         csrf = client.cookies.get(CSRF_COOKIE)

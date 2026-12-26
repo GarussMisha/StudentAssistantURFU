@@ -16,12 +16,6 @@ from app.web.templating import BASE_DIR, templates
 
 router = APIRouter(tags=["web"])
 
-EXAMPLES = (
-    "Что такое Scrum и зачем он нужен?",
-    "Какие процессы управления проектом включает ГОСТ Р 54869-2011?",
-    "Чем Kanban отличается от Scrum?",
-)
-
 
 async def current_kb_status() -> str:
     """Статус корпуса для баннера; недоступная БД не ломает страницу."""
@@ -46,7 +40,6 @@ async def chat_page(
         context={
             "timezone": settings.APP_TIMEZONE,
             "kb_status": await current_kb_status(),
-            "examples": EXAMPLES,
             "app_version": settings.APP_VERSION,
             "csrf_token": context.session.csrf_token,
             "email": context.user.email,
