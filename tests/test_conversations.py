@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from app.db.base import Base
-from app.db.models import Chat, Message, User
+from app.db.models import Chat, Message, MessageRating, User
 from app.db.session import normalize_database_url
 from app.services.conversations import (
     ChatLimitReached,
@@ -17,7 +17,7 @@ from app.services.conversations import (
     encode_cursor,
     make_chat_title,
 )
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
@@ -362,6 +362,7 @@ async def test_finish_message_serializes_competing_writes(db_factory):
         await setup.commit()
         turn = await ConversationService(setup).create_turn("Вопрос", None, user_id=user.id)
     message_id = turn.assistant_message.id
+    chat_id = turn.chat.id
     user_id = user.id
 
     async def stop_write():
@@ -376,9 +377,9 @@ async def test_finish_message_serializes_competing_writes(db_factory):
             )
 
     async with db_factory() as terminal:
-        # Терминальное событие уже держит строку, но ещё не закоммитило статус.
+        # Терминальное событие уже держит строку чата, но ещё не закоммитило статус.
         await terminal.execute(
-            select(Message).where(Message.id == message_id).with_for_update()
+            select(Chat).where(Chat.id == chat_id).with_for_update()
         )
         pending = asyncio.create_task(stop_write())
         with pytest.raises(TimeoutError):
@@ -468,3 +469,161 @@ async def test_delete_history_removes_only_owner_chats(session: AsyncSession, us
     assert [chat.user_id for chat in remaining] == [other.id]
     other_chats, _ = await service.list_chats(other.id)
     assert len(other_chats) == 1
+
+
+@requires_db
+async def test_delete_chat_removes_one_owner_chat_with_cascade(
+    session: AsyncSession, user: User
+):
+    service = ConversationService(session)
+    first = await service.create_turn("Первый", None, user_id=user.id)
+    second = await service.create_turn("Второй", None, user_id=user.id)
+    other = User(
+        email="other@urfu.ru",
+        password_hash="hash",
+        consent_at=datetime.now(UTC),
+        consent_version="2026-11-25",
+    )
+    session.add(other)
+    await session.commit()
+    foreign = await service.create_turn("Чужой", None, user_id=other.id)
+    session.add(
+        MessageRating(message_id=first.assistant_message.id, user_id=user.id, value="like")
+    )
+    await session.commit()
+
+    stopped: list[int] = []
+    await service.delete_chat(first.chat.id, user.id, on_chat=stopped.append)
+
+    assert stopped == [first.chat.id]
+    assert await session.scalar(select(Chat).where(Chat.id == first.chat.id)) is None
+    assert (
+        await session.scalar(
+            select(func.count()).select_from(Message).where(Message.chat_id == first.chat.id)
+        )
+    ) == 0
+    assert (
+        await session.scalar(
+            select(func.count())
+            .select_from(MessageRating)
+            .where(MessageRating.message_id == first.assistant_message.id)
+        )
+    ) == 0
+    remaining = set((await session.scalars(select(Chat.id))).all())
+    assert remaining == {second.chat.id, foreign.chat.id}
+    assert (
+        await session.scalar(
+            select(func.count()).select_from(Message).where(Message.chat_id == second.chat.id)
+        )
+    ) == 2
+    with pytest.raises(ChatNotFound):
+        await service.finish_message(
+            first.assistant_message.id,
+            user_id=user.id,
+            content_md="Поздний ответ",
+            status="grounded",
+        )
+
+
+@requires_db
+async def test_delete_chat_rejects_foreign_and_repeated(
+    session: AsyncSession, user: User
+):
+    service = ConversationService(session)
+    own = await service.create_turn("Свой", None, user_id=user.id)
+    other = User(
+        email="other@urfu.ru",
+        password_hash="hash",
+        consent_at=datetime.now(UTC),
+        consent_version="2026-11-25",
+    )
+    session.add(other)
+    await session.commit()
+    foreign = await service.create_turn("Чужой", None, user_id=other.id)
+    stopped: list[int] = []
+
+    with pytest.raises(ChatNotFound):
+        await service.delete_chat(foreign.chat.id, user.id, on_chat=stopped.append)
+    with pytest.raises(ChatNotFound):
+        await service.delete_chat(999_999, user.id, on_chat=stopped.append)
+    assert stopped == []
+    assert await session.scalar(select(Chat).where(Chat.id == foreign.chat.id)) is not None
+    assert await session.scalar(select(Chat).where(Chat.id == own.chat.id)) is not None
+
+    await service.delete_chat(own.chat.id, user.id, on_chat=stopped.append)
+    assert stopped == [own.chat.id]
+    with pytest.raises(ChatNotFound):
+        await service.delete_chat(own.chat.id, user.id, on_chat=stopped.append)
+    assert stopped == [own.chat.id]
+    assert await session.scalar(select(Chat).where(Chat.id == foreign.chat.id)) is not None
+
+
+@requires_db
+async def test_delete_chat_waits_for_chat_lock(db_factory):
+    async with db_factory() as setup:
+        user = User(
+            email="student@urfu.ru",
+            password_hash="hash",
+            consent_at=datetime.now(UTC),
+            consent_version="2026-11-25",
+        )
+        setup.add(user)
+        await setup.commit()
+        turn = await ConversationService(setup).create_turn(
+            "Вопрос", None, user_id=user.id
+        )
+    chat_id = turn.chat.id
+    user_id = user.id
+
+    async def delete():
+        async with db_factory() as session:
+            await ConversationService(session).delete_chat(chat_id, user_id)
+
+    async with db_factory() as locker:
+        await locker.execute(select(Chat).where(Chat.id == chat_id).with_for_update())
+        pending = asyncio.create_task(delete())
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(asyncio.shield(pending), timeout=0.1)
+        assert not pending.done()
+        await locker.commit()
+
+    await pending
+    async with db_factory() as check:
+        assert await check.get(Chat, chat_id) is None
+
+
+@requires_db
+async def test_create_turn_waits_for_delete_chat_lock_and_gets_not_found(db_factory):
+    async with db_factory() as setup:
+        user = User(
+            email="student@urfu.ru",
+            password_hash="hash",
+            consent_at=datetime.now(UTC),
+            consent_version="2026-11-25",
+        )
+        setup.add(user)
+        await setup.commit()
+        turn = await ConversationService(setup).create_turn(
+            "Вопрос", None, user_id=user.id
+        )
+    chat_id = turn.chat.id
+    user_id = user.id
+
+    async def create_turn():
+        async with db_factory() as session:
+            return await ConversationService(session).create_turn(
+                "Ещё вопрос", chat_id, user_id=user_id
+            )
+
+    async with db_factory() as deleting:
+        await deleting.execute(
+            select(Chat).where(Chat.id == chat_id).with_for_update()
+        )
+        pending = asyncio.create_task(create_turn())
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(asyncio.shield(pending), timeout=0.1)
+        assert not pending.done()
+        await ConversationService(deleting).delete_chat(chat_id, user_id)
+
+    with pytest.raises(ChatNotFound):
+        await pending

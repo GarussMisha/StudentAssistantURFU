@@ -176,9 +176,19 @@ body.drawer-open { overflow: hidden; }
   text-transform: uppercase;
   color: var(--muted);
 }
+.chat-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 10px;
+}
+.chat-row:hover { background: var(--surface-soft); }
+.chat-row.active { background: var(--brand-soft); }
 .chat-item {
-  width: 100%;
-  padding: 9px 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+  padding: 9px 4px 9px 10px;
   border: 0;
   border-radius: 10px;
   background: transparent;
@@ -188,8 +198,57 @@ body.drawer-open { overflow: hidden; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.chat-item:hover { background: var(--surface-soft); }
-.chat-item.active { background: var(--brand-soft); color: var(--brand); font-weight: 600; }
+.chat-item.active { color: var(--brand); font-weight: 600; }
+.chat-menu-button {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  margin-right: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+}
+.chat-menu-button:hover,
+.chat-menu-button[aria-expanded="true"] {
+  background: var(--surface);
+  color: var(--text);
+}
+.chat-menu {
+  position: fixed;
+  z-index: 40;
+  min-width: 170px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.24);
+}
+.chat-menu-item {
+  display: block;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--danger);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+.chat-menu-item:hover,
+.chat-menu-item:focus-visible { background: var(--danger-soft); }
 .chat-empty, .chat-error { margin: 12px 4px; color: var(--muted); font-size: 14px; }
 .chat-error button { margin-top: 6px; }
 
@@ -462,7 +521,7 @@ body.drawer-open { overflow: hidden; }
 /* ---------- Toast ---------- */
 .toast-container {
   position: fixed;
-  z-index: 50;
+  z-index: 70;
   top: 14px;
   right: 14px;
   display: flex;

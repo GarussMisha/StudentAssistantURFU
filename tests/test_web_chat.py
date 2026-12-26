@@ -186,6 +186,150 @@ def test_chat_js_limit_notice_survives_rerender_and_stop_guard():
     assert "state.currentAssistant !== assistant" in stop_fn
     assert "state.metaWaiter" in stop_fn
     assert "state.controller === controller" in stop_fn
+    # Ручная остановка уже удалённого из другой вкладки чата: POST /stop → 404
+    # не должен оставлять UI в удалённом чате и открывать его по таймеру; 204
+    # при исчезнувшем чате после loadChats тоже сбрасывает удалённый чат.
+    assert "response && response.status === 404" in stop_fn
+    assert "leaveDeletedChat(chatId, assistant, state.currentQuestion)" in stop_fn
+    assert "state.chatId === chatId && !state.chats.some((chat) => chat.id === chatId)" in stop_fn
+    assert "leaveDeletedChat(chatId, null, state.currentQuestion)" in stop_fn
+    assert 'showToast("Чат удалён", "ok")' in stop_fn
+
+
+def test_chat_page_has_delete_chat_modal(monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.setattr(web_router, "load_kb_stats", _ready_stats)
+    client = TestClient(_app())
+
+    response = client.get("/")
+
+    assert response.status_code == 200
+    html = response.text
+    assert 'id="delete-chat-modal"' in html
+    assert "Удалить чат?" in html
+    assert 'id="delete-chat-confirm"' in html
+    assert "data-delete-close" in html
+    assert 'aria-modal="true"' in html
+    # newChat() перезаписывает innerHTML ленты, поэтому модалка вне #messages.
+    template = (
+        Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "chat.html"
+    ).read_text(encoding="utf-8")
+    assert template.index('id="delete-chat-modal"') > template.index("</main>")
+
+
+def test_chat_js_has_delete_chat_menu_and_confirmation():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    script = (root / "app" / "web" / "static" / "chat.js").read_text(encoding="utf-8")
+
+    # Строка чата: кнопка открытия и соседняя кнопка «⋯» с доступным именем.
+    assert "chat-row" in script
+    assert "chat-menu-button" in script
+    assert 'menuButton.textContent = "⋯"' in script
+    assert "`Действия с чатом: ${chat.title}`" in script
+    assert 'menuButton.setAttribute("aria-haspopup", "menu")' in script
+    assert 'menuButton.setAttribute("aria-expanded", "false")' in script
+
+    # Меню — портал в body, фиксированное, с пунктом «Удалить чат» и закрытием.
+    assert "document.body.append(menu)" in script
+    assert 'menu.setAttribute("role", "menu")' in script
+    assert 'item.setAttribute("role", "menuitem")' in script
+    assert 'item.textContent = "Удалить чат"' in script
+    assert "closeChatMenu({ restoreFocus: true })" in script
+    assert "const dismissChatMenu = () => {" in script
+    assert (
+        "window.addEventListener(\"scroll\", dismissChatMenu, { capture: true, passive: true })"
+        in script
+    )
+    assert 'window.addEventListener("resize", dismissChatMenu, { passive: true })' in script
+    assert "function restoreMenuFocusAfterRender(menuChatId)" in script
+    assert "const menuChatId = chatMenuChatId;" in script
+    assert "restoreMenuFocusAfterRender(menuChatId);" in script
+    assert 'menu.addEventListener("focusout"' in script
+    assert 'event.key === "ArrowDown"' in script
+    assert 'event.key === "ArrowUp"' in script
+    assert 'event.key === "Home"' in script
+    assert 'event.key === "End"' in script
+
+    # Подтверждение: DELETE с CSRF, обработка 204/404/401/ошибок и блокировка busy.
+    assert "async function confirmDeleteChat()" in script
+    assert "fetch(`/api/chats/${chat.id}`, {" in script
+    assert 'method: "DELETE"' in script
+    assert 'headers: { "X-CSRF-Token": csrfToken() }' in script
+    assert "if (handleUnauthorized(response)) return;" in script
+    assert "response.status === 204" in script
+    assert "response.status === 404" in script
+    assert 'showToast("Чат удалён", "ok")' in script
+    assert 'showToast("Не удалось удалить чат")' in script
+    assert "state.deleteInFlight" in script
+    assert "state.deleteReturnFocus" in script
+    assert 'els.deleteModal.hidden = false' in script
+    assert '"Дождитесь ответа или остановите генерацию"' in script
+    assert 'els.deleteModal?.querySelectorAll("[data-delete-close]")' in script
+
+    # Доступность модалки: фон становится inert, Tab удерживается в диалоге,
+    # после ошибки фокус возвращается на кнопку «Удалить», а после удаления
+    # неактивного чата — на строку списка или «Новый чат».
+    assert "els.app.inert = true" in script
+    assert "els.app.inert = false" in script
+    assert "function deleteModalFocusable()" in script
+    assert 'event.key === "Tab"' in script
+    assert "function focusAfterChatRemoved()" in script
+    assert "if (!wasActive) focusAfterChatRemoved();" in script
+    assert "(els.deleteConfirm || $(\".modal\", els.deleteModal))?.focus();" in script
+    assert "if (trigger && trigger.isConnected) trigger.focus();" in script
+    assert "else focusAfterChatRemoved();" in script
+
+    # openChat при 404 (чат удалён из другой вкладки) тоже уходит через сброс,
+    # а не показывает экран «Не удалось загрузить историю».
+    open_fn = script.split("async function openChat(chatId", 1)[1]
+    open_fn = open_fn.split("function newChat()", 1)[0]
+    assert "if (error instanceof HttpError && error.status === 404)" in open_fn
+    assert 'const reopenQuestion = state.chatId === chatId ? state.currentQuestion : "";' in open_fn
+    assert "leaveDeletedChat(chatId, null, reopenQuestion);" in open_fn
+    assert 'showToast("Чат удалён", "ok");' in open_fn
+    assert "function renderChatListError() {\n    closeChatMenu();" in script
+
+    # chat_deleted и 404 от /stop используют общий сброс: стартовый экран,
+    # возврат вопроса, toast и обновление списка.
+    branch = script.split('streamError.code === "chat_deleted"', 1)[1]
+    branch = branch.split("failStream(assistant, text, streamError.message", 1)[0]
+    assert "leaveDeletedChat(deletedId, assistant, text)" in branch
+    assert 'showToast("Чат удалён", "ok")' in branch
+    assert "return;" in branch
+    helper = script.split("function leaveDeletedChat(", 1)[1]
+    helper = helper.split("function focusAfterChatRemoved", 1)[0]
+    assert "cancelLiveRender()" in helper
+    assert "assistant.wrap.remove()" in helper
+    assert "state.chats = state.chats.filter" in helper
+    assert "newChat()" in helper
+    assert "restoreQuestion(question)" in helper
+
+
+def test_chat_css_has_delete_chat_menu_styles():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    css = (root / "app" / "web" / "static" / "app.css").read_text(encoding="utf-8")
+
+    assert ".chat-row {" in css
+    assert ".chat-row.active { background: var(--brand-soft); }" in css
+    assert ".chat-item.active { color: var(--brand); font-weight: 600; }" in css
+    button_rule = css.split(".chat-menu-button {", 1)[1].split("}", 1)[0]
+    assert "min-width: 32px" in button_rule
+    assert "min-height: 32px" in button_rule
+    menu_rule = css.split(".chat-menu {", 1)[1].split("}", 1)[0]
+    assert "position: fixed" in menu_rule
+    assert "z-index: 40" in menu_rule
+    item_rule = css.split(".chat-menu-item {", 1)[1].split("}", 1)[0]
+    assert "color: var(--danger)" in item_rule
+    assert ".chat-menu-item:hover" in css
+    toast_rule = css.split(".toast-container {", 1)[1].split("}", 1)[0]
+    assert "z-index: 70" in toast_rule
+    backdrop_rule = css.split(".modal-backdrop {", 1)[1].split("}", 1)[0]
+    assert "z-index: 60" in backdrop_rule
 
 
 def test_web_static_handles_expired_session_and_network_errors():

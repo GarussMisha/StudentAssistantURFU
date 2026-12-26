@@ -5,13 +5,13 @@
 инструкции для агентов и инварианты проекта — в `AGENTS.md`, требования — в
 `openspec/specs/`.
 
-Обновлено: 2026-12-23.
+Обновлено: 2026-12-26.
 
 ## Активные изменения
 
-Активных изменений нет.
-
-Приняты и заархивированы: `fix-review-2026-12-23` (исправления по код-ревью
+Активных изменений нет. Приняты и заархивированы: `add-chat-delete` (удаление
+одного чата из списка чатов — меню «⋯» → «Удалить чат» → подтверждение;
+`DELETE /api/chats/{id}`; 2026-12-26), `fix-review-2026-12-23` (исправления по код-ревью
 `docs/review-2026-12-23.md` — 51 замечание, 2026-12-23),
 `add-reasoning-and-live-markdown` (размышления
 модели в веб-чате — свёрнутый блок «Размышление модели» + live-рендер
@@ -24,6 +24,55 @@ Markdown ответов; SSE-событие `reasoning`, `Message.reasoning_md`,
 каталогов `data/kb/raw/` и `data/kb/md/` в git, раздача корпуса архивом
 `raw.zip` на Яндекс.Диске, dot-файлы не считаются лишними при индексации,
 2026-12-22) — их дельты слиты в `openspec/specs/`.
+
+## 2026-12-26 — удаление одного чата (`add-chat-delete`)
+
+**Бэкенд.** `ConversationService.delete_chat(chat_id, user_id, *, on_chat=None)`:
+блокировка строки чата `SELECT ... FOR UPDATE` с проверкой владения до `on_chat`,
+затем жёсткое удаление (каскад сообщений и оценок обеспечивает БД). Новый
+`DELETE /api/chats/{chat_id}` (`204` без тела; `404 not_found`, `401`, `403`
+CSRF) перед удалением останавливает и снимает с учёта активный стрим
+(`registry.stop` + `detach`). `finish_message` блокирует строку чата, затем
+сообщения (`Chat → Message`, как `delete_chat`/`create_turn`) — гонка удаления с
+финишем ответа даёт `ChatNotFound` → SSE `error` с кодом `chat_deleted`.
+
+**Фронтенд.** `chat.html` — модалка подтверждения `#delete-chat-modal` вне
+`#messages`; `chat.js` — строки `.chat-row` с кнопкой `.chat-item` и кнопкой
+«⋯» (`.chat-menu-button`, доступное имя «Действия с чатом: <название>»),
+фиксированное меню-портал в `body` с пунктом «Удалить чат» (стрелки/`Home`/`End`,
+закрытие по клику вне/`Escape`/`Tab`/уходу фокуса/скроллу/ресайзу/перерисовке),
+подтверждение с `DELETE` и CSRF, инертность фона и удержание фокуса в модалке,
+обработка `204`/`404`/`401`/ошибок, локальная блокировка удаления текущего
+генерирующего чата, возврат фокуса на «⋯» (при удалении неактивного чата или
+перерисовке списка — на строку списка/кнопку нового чата); общий
+`leaveDeletedChat` для ветки `chat_deleted` в `postMessage`, `404` от
+`POST /api/chats/{id}/stop`, `204` с исчезнувшим после `loadChats` чатом и `404`
+в `openChat` (без отложенного `openChat`) сбрасывает в стартовый экран,
+возвращает вопрос в поле и показывает toast «Чат удалён». `app.css` — стили
+строки, кнопки «⋯» (32×32), меню (`position: fixed`, `z-index: 40`), toast поверх
+подложки модалки (`z-index` 70 > 60).
+
+**Проверка.** `pytest` с `TEST_DATABASE_URL` (временный PostgreSQL) и
+`--with tzdata`, Git Bash в `PATH`: 621 passed, 31 skipped (Qdrant); в полном
+прогоне на Windows падает только прежде существующий
+`test_lifespan_starts_background_cleanup_task` (`close_probe_client()` закрывает
+httpx-клиенты, привязанные к уже закрытому event loop; одиночно проходит).
+Целевые тесты `tests/test_conversations.py`, `tests/test_chat_delete.py`,
+`tests/test_chat_api.py`, `tests/test_history_delete.py`, `tests/test_web_chat.py`
+(включая гонку `create_turn` с удалением, `404` от `/stop`, `inert`/focus trap) —
+64 passed. `ruff check app tests scripts eval` — чисто; `node --check
+chat.js/profile.js` — ок; `openspec validate add-chat-delete --strict` перед
+архивацией — valid; `openspec archive add-chat-delete --yes` — дельты слиты в
+основные спецификации (`api-contracts`, `conversations`, `web-chat`), изменение
+заархивировано как `2026-12-26-add-chat-delete`.
+Ручной смоук на локальном стенде: меню «⋯» (стрелки/`Home`/`End`, `Tab`/уход
+фокуса), подтверждение, отмена с возвратом фокуса (включая fallback после
+исчезновения кнопки «⋯»), удаление активного и неактивного чата, ошибка `500` с
+сохранением модалки, фокуса и списка чатов, `openChat` `404` со сбросом в стартовый
+экран. Серверная часть удаления во время генерации покрыта
+`tests/test_chat_api.py` и `tests/test_conversations.py`; клиентские ветки
+(`chat_deleted`, `404`/`204` `/stop`, `openChat` `404`) — статическими проверками
+`tests/test_web_chat.py` (без исполнения JS).
 
 ## 2026-12-23 — исправления по код-ревью (`fix-review-2026-12-23`)
 

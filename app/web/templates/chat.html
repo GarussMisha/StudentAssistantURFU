@@ -96,5 +96,21 @@
     </form>
   </main>
 </div>
+
+<div class="modal-backdrop" id="delete-chat-modal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="delete-chat-title" aria-describedby="delete-chat-text" tabindex="-1">
+    <div class="modal-head">
+      <h2 id="delete-chat-title">Удалить чат?</h2>
+      <button class="icon-button" type="button" data-delete-close aria-label="Закрыть">✕</button>
+    </div>
+    <div class="modal-body">
+      <p id="delete-chat-text">Чат «<span id="delete-chat-name"></span>» будет удалён вместе с сообщениями и оценками. Восстановить его нельзя.</p>
+    </div>
+    <div class="modal-foot">
+      <button class="secondary-button" type="button" data-delete-close>Отмена</button>
+      <button class="danger-button" type="button" id="delete-chat-confirm">Удалить</button>
+    </div>
+  </div>
+</div>
 {% endblock %}
 {% block scripts %}<script src="/static/chat.js" defer></script>{% endblock %}

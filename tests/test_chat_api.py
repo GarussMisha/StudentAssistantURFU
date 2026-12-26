@@ -1,5 +1,6 @@
 """API чатов: SSE, создание пары, список, stop и ошибки (нужен TEST_DATABASE_URL)."""
 
+import asyncio
 import json
 import os
 from collections.abc import AsyncIterator
@@ -295,6 +296,63 @@ async def test_chat_deleted_during_generation_sends_terminal_error(db, monkeypat
     ) as client:
         events = await _stream(client, {"chat_id": chat_id, "text": "Ещё вопрос"})
 
+    assert events[-1][0] == "error"
+    assert events[-1][1]["code"] == "chat_deleted"
+    assert all(name != "done" for name, _ in events)
+    assert registry.get(chat_id) is None
+    assert scheduler.active == 0
+
+
+@requires_db
+async def test_chat_delete_endpoint_during_generation_sends_chat_deleted(db, monkeypatch):
+    from app.api import messages as messages_module
+
+    async with db() as session:
+        turn = await ConversationService(session).create_turn(
+            "Вопрос", None, user_id=db.user.id
+        )
+    chat_id = turn.chat.id
+    started = asyncio.Event()
+
+    class SlowRag:
+        async def ask_stream(self, question, history=None, cancel=None):
+            yield RagDelta("Начало ответа")
+            started.set()
+            while not cancel():  # noqa: ASYNC110 — опрос флага отмены RAG-стрима
+                await asyncio.sleep(0.01)
+            yield RagCompleted(
+                status="stopped",
+                content_md="Начало ответа",
+                sources=[],
+                meta=AnswerMeta(
+                    attempts=1,
+                    rewrite_used=False,
+                    chunks_in_context=0,
+                    top_score=None,
+                    tokens_in=10,
+                    duration_ms=10,
+                    model="test-llm",
+                ),
+                stopped=True,
+            )
+
+    monkeypatch.setattr(
+        messages_module, "get_rag_service", lambda settings=None: SlowRag()
+    )
+    registry = StreamRegistry()
+    scheduler = LLMScheduler(timeout_seconds=1)
+    app = _app(db, registry, scheduler)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        stream_task = asyncio.create_task(
+            _stream(client, {"chat_id": chat_id, "text": "Ещё вопрос"})
+        )
+        await asyncio.wait_for(started.wait(), timeout=2)
+        response = await client.delete(f"/api/chats/{chat_id}")
+        events = await asyncio.wait_for(stream_task, timeout=2)
+
+    assert response.status_code == 204
     assert events[-1][0] == "error"
     assert events[-1][1]["code"] == "chat_deleted"
     assert all(name != "done" for name, _ in events)

@@ -255,12 +255,22 @@ class ConversationService:
         пайплайна приходит позже с более полным текстом — оно и должно
         победить. Уже финальные статусы (`grounded`, `ungrounded`, `no_answer`)
         повторно не перезаписываются.
+
+        Сначала блокируется строка чата, затем сообщения: тот же порядок
+        `Chat → Message`, что у `delete_chat` и `create_turn`. Без блокировки
+        чата удаление и финиш ответа не сериализуются, а один `FOR UPDATE` по
+        join не гарантирует свежесть строки сообщения под READ COMMITTED.
         """
-        message = await self.session.scalar(
-            select(Message)
-            .join(Chat, Chat.id == Message.chat_id)
+        chat = await self.session.scalar(
+            select(Chat)
+            .join(Message, Message.chat_id == Chat.id)
             .where(Message.id == message_id, Chat.user_id == user_id)
-            .with_for_update(of=Message)
+            .with_for_update(of=Chat)
+        )
+        if chat is None:
+            raise ChatNotFound(message_id)
+        message = await self.session.scalar(
+            select(Message).where(Message.id == message_id).with_for_update()
         )
         if message is None or message.role != "assistant":
             raise ChatNotFound(message_id)
@@ -273,6 +283,28 @@ class ConversationService:
         message.meta = dict(meta or {})
         await self.session.commit()
         return message
+
+    async def delete_chat(
+        self, chat_id: int, user_id: int, *, on_chat: Callable[[int], None] | None = None
+    ) -> None:
+        """Жёстко удалить один чат владельца; `on_chat(chat_id)` до удаления.
+
+        Строка чата блокируется `FOR UPDATE` до проверки владения и вызова
+        `on_chat`: это сериализует удаление с `create_turn`/`finish_message`
+        (порядок блокировок `Chat → Message`) и не даёт чужому запросу
+        остановить чужой стрим. Каскад сообщений и оценок обеспечивает БД.
+        """
+        chat = await self.session.scalar(
+            select(Chat)
+            .where(Chat.id == chat_id, Chat.user_id == user_id)
+            .with_for_update()
+        )
+        if chat is None:
+            raise ChatNotFound(chat_id)
+        if on_chat is not None:
+            on_chat(chat.id)
+        await self.session.execute(delete(Chat).where(Chat.id == chat.id))
+        await self.session.commit()
 
     async def delete_history(
         self, user_id: int, *, on_chat: Callable[[int], None] | None = None

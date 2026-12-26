@@ -121,6 +121,33 @@ async def list_messages(
     }
 
 
+@router.delete("/chats/{chat_id}", status_code=204)
+async def delete_chat(
+    request: Request,
+    chat_id: int,
+    service: Annotated[ConversationService, Depends(get_service)],
+    registry: Annotated[StreamRegistry, Depends(get_registry)],
+    user: Annotated[User, Depends(get_current_user)],
+    _csrf: Annotated[None, Depends(require_csrf)],
+) -> Response:
+    """Удалить один свой чат, кооперативно остановив его активный стрим."""
+
+    def stop_stream(owner_chat_id: int) -> None:
+        registry.stop(owner_chat_id)
+        registry.detach(owner_chat_id)
+
+    try:
+        await service.delete_chat(chat_id, user.id, on_chat=stop_stream)
+    except ChatNotFound:
+        return error_response(
+            request,
+            status_code=404,
+            code="not_found",
+            message="Чат не найден",
+        )
+    return Response(status_code=204)
+
+
 @router.post("/chats/{chat_id}/stop", status_code=204)
 async def stop_generation(
     request: Request,
