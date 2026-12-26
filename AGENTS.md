@@ -21,34 +21,48 @@
 Кратко — здесь, подробная хронология изменений, цифры прогонов eval и детали
 стенда — в [`docs/current-state.md`](docs/current-state.md).
 
-- Приняты и заархивированы: `fix-review-2026-12-23` (исправления по
+- Версия продукта — `1.0.0` (`pyproject.toml`, `uv.lock`, `APP_VERSION` в `.env`;
+  отображается в `/health` и футере чата).
+- Приняты и заархивированы 2026-12-26: `add-chat-delete` (удаление одного чата:
+  меню «⋯» → «Удалить чат», `DELETE /api/chats/{chat_id}`; дельты в
+  `api-contracts`, `conversations`, `web-chat`), а также доработки веб-чата без
+  отдельных change: стартовый экран упрощён до приглашения «Начните диалог»
+  (подсказки-примеры удалены), обновлён текст согласия при регистрации
+  (`CONSENT_VERSION=2026-12-26`, модалка «Условия использования и обработка
+  персональных данных» в `app/web/templates/legal/consent.html`).
+- Ранее приняты и заархивированы: `fix-review-2026-12-23` (исправления по
   код-ревью: 51 замечание в RAG/стриминге, ingest, eval, API/сессиях, веб-чате,
-  деплое и документации; повторное ревью `reviewer` без блокеров — 2026-12-23),
-  `add-reasoning-and-live-markdown` (размышления
-  модели в веб-чате: свёрнутый блок «Размышление модели» + live-рендер
-  Markdown ответов; SSE-событие `reasoning`, `Message.reasoning_md`, миграция
-  `0004`, стриминг через `openai.AsyncOpenAI` — 2026-12-22),
-  `add-manifest-document-titles` (читаемые названия
-  документов в `data/kb/manifest.yaml`, переиндексация выполнена 2026-12-09),
-  `parallel-embedding-ingest` (параллельные батчи эмбеддингов,
+  деплое и документации; повторное ревью без блокеров — 2026-12-23),
+  `add-reasoning-and-live-markdown` (размышления модели в веб-чате: свёрнутый
+  блок «Размышление модели» + live-рендер Markdown ответов; SSE-событие
+  `reasoning`, `Message.reasoning_md`, миграция `0004`, стриминг через
+  `openai.AsyncOpenAI` — 2026-12-22), `add-manifest-document-titles` (читаемые
+  названия документов в `data/kb/manifest.yaml`, переиндексация выполнена
+  2026-12-09), `parallel-embedding-ingest` (параллельные батчи эмбеддингов,
   `EMBEDDING_CONCURRENCY=2` — ~2.5× быстрее) и `corpus-distribution`
   (плейсхолдеры `.gitkeep` каталогов `data/kb/raw/` и `data/kb/md/` в git,
   раздача корпуса архивом `raw.zip` на Яндекс.Диске, dot-файлы не считаются
   лишними при индексации — 2026-12-22), их дельты слиты в `openspec/specs/`.
-- Остальные изменения (M0–M4, гибридный поиск BL-20, hardening по код-ревью и
-  серия доработок веб-чата: `improve-chat-ui`, `refine-chat-ui`,
-  `refine-citation-markers`, `refine-composer-scrollbar`,
-  `refine-rating-comment`) реализованы, приняты и заархивированы, их дельты
-  слиты в `openspec/specs/`.
+- Остальные изменения (M0–M4, `add-eval-smoke`, гибридный поиск BL-20
+  `add-hybrid-search`, hardening по код-ревью
+  (`harden-auth-abuse-protection`, `harden-prod-topology-and-headers`),
+  `fix-refusal-template-detection`, `fix-citation-marker-mapping`,
+  `document-stop-terminal-status`, `align-merge-chunks-spec` и серия доработок
+  веб-чата: `improve-chat-ui`, `refine-chat-ui`, `refine-citation-markers`,
+  `refine-composer-scrollbar`, `refine-rating-comment`) реализованы, приняты и
+  заархивированы, их дельты слиты в `openspec/specs/`.
 - Полный eval принят (прогон `2026-12-07_1529`, `eval/report.md`): grounded
-  19/20, ungrounded 20/20, цитаты 100 %, сбоев 0, multi-turn 5/5; прогон — на
-  модели `qwen4-35b-a3b-ud-q4_k_xl`, на текущем Basalt `qwen4` переоценка не
-  проводилась.
+  19/20, ungrounded 20/20, цитаты 100 %, сбоев 0, multi-turn 5/5; прогон
+  выполнялся на модели `qwen4-35b-a3b-ud-q4_k_xl` и корпусе из 19 документов
+  (`corpus_content_hash = 70be6838bfe3…`); на текущем корпусе (20 документов) и
+  текущем Basalt `qwen4` переоценка не проводилась.
 - Корпус: 20 документов, 18880 чанков, `corpus_content_hash = 94260ee07941e90…`,
   `--verify` без расхождений; целевые 20–40 документов (PR-09) набраны (2026-12-22).
-- Стенд развёрнут локально (`http://localhost:8000`, версия в `/health`);
-  генерация в текущем `.env` — локальный Basalt (`qwen4`), эмбеддинги — LM Studio.
-- Новое начинать через `openspec new change`.
+- Стенд развёрнут локально (`http://localhost:8000`, версия `1.0.0` в `/health`);
+  генерация в текущем `.env` — локальный Basalt (`qwen4`), эмбеддинги — LM Studio,
+  `EMBEDDING_CONCURRENCY=2`.
+- Активных изменений в `openspec/changes/` нет. Новое начинать через
+  `openspec new change`.
 
 ## Технологический стек
 
@@ -61,25 +75,25 @@
 | Сбор документации | markitdown + pymupdf4llm (PDF/DOCX → канонический Markdown) |
 | Веб | Jinja2 + лёгкий JS (fetch + SSE), серверный рендеринг, **без SPA и сборки фронтенда** |
 | Безопасность | Argon2id, HttpOnly-cookie, CSRF, rate-limit |
-| Инфраструктура | Docker Compose (postgres, qdrant, migrate, app; Caddy для HTTPS в prod-профиле) |
+| Инфраструктура | Docker Compose (postgres, qdrant, migrate, app; Caddy как reverse proxy в prod-профиле — сейчас HTTP :80, HTTPS/443 добавляется вместе с доменом) |
 
 ## Структура проекта
 
 ```
-app/api/        # API и страницы: auth, profile, chats, messages, ask, deps (сессия/CSRF)
-app/core/       # конфигурация, structlog, request_id middleware
+app/api/        # API и страницы: auth, profile, chats, messages, ask, health, probes, errors, deps (сессия/CSRF)
+app/core/       # конфигурация, structlog, request_id middleware, security_headers
 app/db/         # модели БД и async-сессии SQLAlchemy
 app/rag/        # RAG-пайплайн: конвертация, нормализация, чанкинг, эмбеддинги, Qdrant
 app/schemas/    # Pydantic-модели
-app/services/   # доменные сервисы (auth, sessions, csrf, throttle, ratings, conversations)
-app/web/        # веб-интерфейс (Jinja2 + лёгкий JS + SSE, шаблоны /auth и /profile)
+app/services/   # доменные сервисы (auth, passwords, sessions, csrf, throttle, ratings, conversations, kb_ingest, rag_answer, streams, session_cleanup)
+app/web/        # веб-интерфейс: чат, /auth, /profile, /legal (Jinja2 + лёгкий JS + SSE, static/)
 data/kb/        # база знаний: manifest.yaml и плейсхолдеры raw/, md/ в git; содержимое вне git
 migrations/     # Alembic: env.py и ревизии (единое дерево, не app/db/migrations)
-eval/           # датасет 20+20 и 5 multi-turn, runner, report.md
+eval/           # датасет 20+20 и 5 multi-turn, runner, checks, report.md
 openspec/       # спецификации и изменения — источник истины о требованиях
-scripts/        # CLI-скрипты (ingest.py, ask.py, reset_password.py)
+scripts/        # CLI-скрипты (ingest.py, ask.py, reset_password.py) и deploy.sh
 tests/          # pytest
-docs/           # задача проекта, текущее состояние, исследования
+docs/           # задача проекта, текущее состояние, план исправлений ревью, исследования
 ```
 
 ## Процесс разработки: OpenSpec (spec-driven)
@@ -93,8 +107,11 @@ docs/           # задача проекта, текущее состояние
 ## Завершение работы: финальное ревью субагентом
 
 Перед тем как объявить работу завершённой (финальный ответ пользователю, закрытие
-задачи, архивация change), основной агент **обязан** запустить ревью-субагента
-`reviewer` (определён в `.opencode/agents/reviewer.md`, только чтение):
+задачи, архивация change), основной агент **обязан** провести финальное ревью
+отдельным субагентом только на чтение: запусти субагента `reviewer`, если он
+доступен в окружении (его локальное определение — `.opencode/agents/reviewer.md`;
+`.opencode` в `.gitignore`, поэтому в чистом клоне файла может не быть), иначе —
+субагента `general` с промптом ревьюера:
 
 1. Передай в промпте: что сделано, какие файлы/области затронуты, имя активного
    change (если есть), на что смотреть в первую очередь.
@@ -156,5 +173,5 @@ uv run python -m ruff check app tests scripts eval  # линтер
 - **Alembic — только корневой `migrations/`.** Не создавать второе дерево (`app/db/migrations`, `alembic init` в подкаталоге): `alembic.ini` указывает на `migrations`, а дублирующие ревизии расходятся со схемой.
 - **Bind-mount и съёмные диски.** Docker Desktop не пробрасывает в контейнер каталоги со съёмных дисков (`DriveType: Removable`): `./data/kb` будет пустым. Держать проект на фиксированном диске (`C:`) или запускать ingest с хоста.
 - Не менять версии Python: проект жёстко на 3.14 (`.python-version`, `.venv`).
-- **`COOKIE_SECURE` и HTTP-стенд.** Без TLS браузер не вернёт cookie сессии при `COOKIE_SECURE=true`; на локальном стенде явно ставить `false`, в prod с Caddy — `true`. При изменении `0002`/`0003` помнить: служебная история удаляется каскадом и не переносится.
+- **`COOKIE_SECURE` и HTTP-стенд.** Без TLS браузер не вернёт cookie сессии при `COOKIE_SECURE=true`; на локальном стенде явно ставить `false`. Prod-профиль сейчас публикует Caddy только по HTTP :80, поэтому до настройки TLS/443 там тоже `false`; `true` — только после включения HTTPS с доменом. При изменении `0002`/`0003` помнить: служебная история удаляется каскадом и не переносится.
 - Qdrant — только производный индекс; источником истины является PostgreSQL + `data/kb/md/`. При расхождении — перестраивать индекс, а не «чинить» БД по векторам.
