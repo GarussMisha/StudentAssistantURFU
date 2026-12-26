@@ -260,16 +260,19 @@
 
   function closeChatMenu({ restoreFocus = false } = {}) {
     if (!chatMenuEl) return;
+    const menu = chatMenuEl;
     const trigger = chatMenuTrigger;
-    chatMenuEl.remove();
+    // Сбрасываем ссылки до удаления узла: при remove() браузер синхронно шлёт
+    // focusout, и реентерапевтический closeChatMenu не должен трогать меню дважды.
     chatMenuEl = null;
     chatMenuChatId = null;
     chatMenuTrigger = null;
-    if (trigger && trigger.isConnected) {
+    if (trigger) {
       trigger.setAttribute("aria-expanded", "false");
       trigger.removeAttribute("aria-controls");
-      if (restoreFocus) trigger.focus();
     }
+    if (menu.parentNode) menu.parentNode.removeChild(menu);
+    if (restoreFocus && trigger && trigger.isConnected) trigger.focus();
   }
 
   function openChatMenu(chat, trigger) {

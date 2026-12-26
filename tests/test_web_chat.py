@@ -238,6 +238,9 @@ def test_chat_js_has_delete_chat_menu_and_confirmation():
     assert 'item.setAttribute("role", "menuitem")' in script
     assert 'item.textContent = "Удалить чат"' in script
     assert "closeChatMenu({ restoreFocus: true })" in script
+    close_fn = script.split("function closeChatMenu(", 1)[1].split("function openChatMenu(", 1)[0]
+    assert close_fn.index("chatMenuEl = null;") < close_fn.index("removeChild(menu)")
+    assert "if (menu.parentNode) menu.parentNode.removeChild(menu);" in close_fn
     assert "const dismissChatMenu = () => {" in script
     assert (
         "window.addEventListener(\"scroll\", dismissChatMenu, { capture: true, passive: true })"
